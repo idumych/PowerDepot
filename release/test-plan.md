@@ -26,13 +26,15 @@ Before launching: `pkgman uninstall -y hello` (if installed), delete
 ## Feature checks
 
 ### add-app
-Steps: click "Add…"; in the Add window type `http://<host LAN IP>:8765/test/hello` in
-"Project address"; click "Add".
-PASS when: the list of apps shows "hello" with the latest release, 1.0.0, and an
-"Install" button is enabled for it.
+Steps: click "Add app…"; in the Add window type `http://<host LAN IP>:8765/test/hello`
+in "Project address"; wait until the preview below it shows hello 1.0.0; untick
+"Install it now"; click "Add".
+PASS when: the Add window's preview showed "hello" and "Not installed", and the list
+of apps shows "hello" with the latest release, 1.0.0, "Not installed" and an
+"Install" button on its row.
 
 ### install
-Steps: select "hello" in the list; click "Install"; wait until the row's state stops
+Steps: click the "Install" button on the "hello" row; wait until the row's state stops
 changing (at most 60 s).
 PASS when: OCR of PowerUp's window shows "Up to date" on the "hello" row
 (`{p}-screen.txt`), `/boot/system/packages` has `hello-1.0.0-*.hpkg`, and the fixture
@@ -41,7 +43,7 @@ log has a `GET` for the `.hpkg` (`{p}-fixture.log`).
 ### update
 Steps: switch the fixture to release 1.0.1; click "Check for updates"; wait for the
 notification "updates available" and for the "hello" row to offer "Update"; click
-"Update all" (or select "hello" and click "Update"); wait at most 60 s.
+"Update all" (or the "Update" button on the "hello" row); wait at most 60 s.
 PASS when: `pkgman search -i -D hello` or `ls /boot/system/packages | grep hello`,
 saved to `{p}-pkgman.txt`, shows hello 1.0.1, and OCR of the window shows "Up to date"
 again. The fixture log has a second `.hpkg` `GET`, for 1.0.1.
