@@ -47,9 +47,9 @@ On Haiku or Renku with `gcc` and the system headers (`haiku_devel`):
 
 | Platform | State |
 |---|---|
-| Haiku R1/beta6, x86_64 | Built and run from the source tree (not yet as an .hpkg): add, install, update and the notification work against a fake Forgejo server; a real GitHub project was read |
-| Renku OS, x86_64 | Not built or tested yet |
-| Renku OS, arm64 | Not built or tested yet |
+| Haiku R1/beta6, x86_64 | 0.1.0 package tested in QEMU: add a project, install, update, launch notification (fake Forgejo server); a real GitHub project read |
+| Renku OS, x86_64 | Same package as Haiku; not tested on Renku yet |
+| Renku OS, arm64 | 0.1.0 package tested on the Renku arm64 nightly in emulated QEMU (fake Forgejo server) |
 
 ## Licence
 
