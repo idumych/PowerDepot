@@ -11,7 +11,7 @@ when newer releases are out, and updates one app (each row has its own Install o
 Update button, with a progress bar while it downloads) or all of them. The Add app
 window shows the latest release as you type the address.
 
-![PowerUp's main window: a test package with an update available, two apps from GitHub, and a GitHub project without releases](docs/screenshots/haiku-main-window.png)
+![PowerUp's main window: a test package with an update available, PowerUp itself with its icon, an app not installed yet, and a GitHub project without releases](docs/screenshots/haiku-main-window.png)
 
 ![The Add app window, previewing PowerUp's own latest release](docs/screenshots/haiku-add-app.png)
 
