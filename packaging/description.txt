@@ -1,0 +1,3 @@
+PowerUp installs and updates apps straight from their developers' releases. Add a project's address on GitHub, GitLab, Codeberg or another Forgejo or Gitea server, and PowerUp reads its latest release, picks the .hpkg package for this computer's architecture and installs it with pkgman.
+
+It checks for newer releases when it starts, sends a notification when updates are available, and updates one app or all of them with a click.

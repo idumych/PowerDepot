@@ -1,0 +1,215 @@
+#include "Source.h"
+
+#include "Json.h"
+
+#include <cctype>
+
+
+static bool
+EndsWith(const std::string& s, const std::string& end)
+{
+	return s.size() >= end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0;
+}
+
+
+static bool
+SafePart(const std::string& s)
+{
+	if (s.empty() || s[0] == '.')
+		return false;
+	for (unsigned char c : s)
+		if (!isalnum(c) && c != '.' && c != '_' && c != '-')
+			return false;
+	return true;
+}
+
+
+std::string
+Source::ApiUrl() const
+{
+	switch (kind) {
+		case GitHub:
+			return "https://api.github.com/repos/" + path + "/releases/latest";
+		case GitLab: {
+			std::string id;
+			for (char c : path)
+				id += c == '/' ? std::string("%2F") : std::string(1, c);
+			return base + "/api/v4/projects/" + id + "/releases/permalink/latest";
+		}
+		case Forgejo:
+			return base + "/api/v1/repos/" + path + "/releases/latest";
+	}
+	return "";
+}
+
+
+bool
+ParseSource(const std::string& address, Source& out, std::string& error)
+{
+	std::string a = address;
+	while (!a.empty() && isspace((unsigned char)a.back())) a.pop_back();
+	while (!a.empty() && isspace((unsigned char)a.front())) a.erase(0, 1);
+
+	std::string scheme = "https://";
+	size_t pos = a.find("://");
+	if (pos != std::string::npos) {
+		scheme = a.substr(0, pos + 3);
+		if (scheme != "https://" && scheme != "http://") {
+			error = "Only http and https addresses are supported.";
+			return false;
+		}
+		a.erase(0, pos + 3);
+	}
+
+	// Split into segments, dropping empty ones and anything after a "-" (GitLab's
+	// /-/releases), "releases", "tree" and so on.
+	std::vector<std::string> parts;
+	size_t start = 0;
+	while (start <= a.size()) {
+		size_t end = a.find_first_of("/?#", start);
+		if (end == std::string::npos) end = a.size();
+		std::string part = a.substr(start, end - start);
+		if (!part.empty()) parts.push_back(part);
+		if (end == a.size() || a[end] != '/') break;
+		start = end + 1;
+	}
+
+	Source s;
+	std::string host;
+	if (parts.size() == 2 && parts[0].find('.') == std::string::npos) {
+		host = "github.com";	// owner/repo
+	} else if (!parts.empty()) {
+		host = parts[0];
+		parts.erase(parts.begin());
+	}
+	for (char c : host)
+		if (!isalnum((unsigned char)c) && c != '.' && c != '-' && c != ':') {
+			error = "That address has an invalid host name.";
+			return false;
+		}
+	if (host.compare(0, 4, "www.") == 0) host.erase(0, 4);
+
+	if (host == "github.com") s.kind = Source::GitHub;
+	else if (host.compare(0, 7, "gitlab.") == 0) s.kind = Source::GitLab;
+	else s.kind = Source::Forgejo;
+
+	size_t keep = 2;
+	if (s.kind == Source::GitLab) {
+		keep = 0;
+		while (keep < parts.size() && parts[keep] != "-") keep++;
+	}
+	if (parts.size() < 2 || keep < 2) {
+		error = "Enter a project address such as https://github.com/owner/project.";
+		return false;
+	}
+	parts.resize(keep);
+	if (EndsWith(parts.back(), ".git")) parts.back().resize(parts.back().size() - 4);
+	for (const std::string& part : parts) {
+		if (!SafePart(part)) {
+			error = "That project address has characters a project name can't have.";
+			return false;
+		}
+		s.path += (s.path.empty() ? "" : "/") + part;
+	}
+	s.base = (s.kind == Source::GitHub ? std::string("https://") : scheme) + host;
+	out = s;
+	return true;
+}
+
+
+bool
+SafeFileName(const std::string& name)
+{
+	if (name.empty() || name.size() > 200 || name[0] == '.')
+		return false;
+	for (unsigned char c : name)
+		if (!isalnum(c) && c != '.' && c != '_' && c != '+' && c != '~' && c != '-')
+			return false;
+	return true;
+}
+
+
+bool
+SplitPackageFile(const std::string& file, std::string& package, std::string& version)
+{
+	if (!EndsWith(file, ".hpkg"))
+		return false;
+	size_t first = file.find('-');
+	size_t last = file.rfind('-');
+	if (first == std::string::npos || first == 0 || last <= first + 1)
+		return false;
+	package = file.substr(0, first);
+	version = file.substr(first + 1, last - first - 1);
+	return true;
+}
+
+
+int
+PickAsset(const std::vector<std::string>& names, const std::string& arch)
+{
+	int any = -1;
+	for (size_t i = 0; i < names.size(); i++) {
+		const std::string& n = names[i];
+		std::string package, version;
+		if (!SafeFileName(n) || !SplitPackageFile(n, package, version))
+			continue;
+		if (EndsWith(package, "_devel") || EndsWith(package, "_debuginfo")
+			|| EndsWith(package, "_source"))
+			continue;
+		if (EndsWith(n, "-" + arch + ".hpkg"))
+			return i;
+		if (any < 0 && EndsWith(n, "-any.hpkg"))
+			any = i;
+	}
+	return any;
+}
+
+
+bool
+ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
+	Release& out, std::string& error)
+{
+	Json json;
+	if (!ParseJson(text, json) || json.type != Json::Object) {
+		error = "The server's answer wasn't a release.";
+		return false;
+	}
+	Release r;
+	r.tag = json["tag_name"].str;
+	if (r.tag.empty()) {
+		error = "The project has no releases.";
+		return false;
+	}
+
+	std::vector<std::string> names, urls;
+	if (kind == Source::GitLab) {
+		r.page = json["_links"]["self"].str;
+		for (const Json& link : json["assets"]["links"].items) {
+			names.push_back(link["name"].str);
+			urls.push_back(!link["direct_asset_url"].str.empty()
+				? link["direct_asset_url"].str : link["url"].str);
+		}
+	} else {
+		r.page = json["html_url"].str;
+		for (const Json& asset : json["assets"].items) {
+			names.push_back(asset["name"].str);
+			urls.push_back(asset["browser_download_url"].str);
+		}
+	}
+
+	int i = PickAsset(names, arch);
+	if (i < 0) {
+		error = "The latest release (" + r.tag + ") has no package for " + arch + ".";
+		return false;
+	}
+	const std::string& url = urls[i];
+	if (url.compare(0, 8, "https://") != 0 && url.compare(0, 7, "http://") != 0) {
+		error = "The package's download address isn't a web address.";
+		return false;
+	}
+	r.assetName = names[i];
+	r.assetUrl = url;
+	SplitPackageFile(r.assetName, r.package, r.version);
+	out = r;
+	return true;
+}

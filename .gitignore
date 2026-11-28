@@ -1,0 +1,10 @@
+/PowerUp
+obj/
+dist/
+*.hpkg
+*.deb
+*.AppImage
+.haiku-headers/
+.haiku-arm64/
+__pycache__/
+!tests/fixture/*.hpkg

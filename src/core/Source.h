@@ -1,0 +1,54 @@
+// Where a project's releases come from, and which package in a release to install.
+// Portable: no Haiku headers, so it's tested on the host (tests/test_core.cpp).
+#pragma once
+
+#include <string>
+#include <vector>
+
+#if defined(__x86_64__)
+#	define POWERUP_ARCH "x86_64"
+#elif defined(__aarch64__)
+#	define POWERUP_ARCH "arm64"
+#elif defined(__riscv)
+#	define POWERUP_ARCH "riscv64"
+#else
+#	define POWERUP_ARCH "x86"
+#endif
+
+struct Source {
+	enum Kind { GitHub, GitLab, Forgejo } kind = GitHub;
+	std::string base;	// scheme://host[:port]
+	std::string path;	// owner/repo (GitLab: group/…/repo)
+
+	std::string Name() const { return path.substr(path.rfind('/') + 1); }
+	std::string WebUrl() const { return base + "/" + path; }
+	std::string ApiUrl() const;		// the latest release, as JSON
+};
+
+// Accepts "owner/repo" (GitHub) or a project's web address on github.com,
+// gitlab.com (or any host named gitlab.*), or a Forgejo/Gitea host such as
+// codeberg.org. Returns false and sets error otherwise.
+bool ParseSource(const std::string& address, Source& out, std::string& error);
+
+struct Release {
+	std::string tag, page;			// tag name, release web page
+	std::string assetName, assetUrl;
+	std::string package, version;	// from assetName: NAME-VERSION-ARCH.hpkg
+};
+
+// Reads a forge's "latest release" JSON and picks the package for arch.
+bool ReadRelease(Source::Kind kind, const std::string& json, const std::string& arch,
+	Release& out, std::string& error);
+
+// Index of the .hpkg to install for arch among a release's file names, or -1.
+// Prefers NAME-…-ARCH.hpkg over NAME-…-any.hpkg and skips _devel, _debuginfo
+// and _source packages and names that aren't safe as a file name.
+int PickAsset(const std::vector<std::string>& names, const std::string& arch);
+
+// Only letters, digits and ._+~- with no leading dot: safe to use as a file name
+// and to pass to pkgman, since asset names come from the network.
+bool SafeFileName(const std::string& name);
+
+// "hello-1.0.1-1-x86_64.hpkg" -> package "hello", version "1.0.1-1". False when
+// the name doesn't follow that pattern.
+bool SplitPackageFile(const std::string& file, std::string& package, std::string& version);

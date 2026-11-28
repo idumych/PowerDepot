@@ -1,0 +1,53 @@
+# PowerUp: installs apps from their GitHub, GitLab and Codeberg releases and keeps
+# them up to date. Haiku/Renku only.
+#   make        -> ./PowerUp (on Haiku or Renku; HAIKU_CROSS=1 cross-builds arm64)
+#   make test   -> host-side unit tests (any OS)
+
+NAME     := PowerUp
+RDEF     := PowerUp.rdef
+CXX      ?= g++
+CXXFLAGS ?= -O2 -g
+override CXXFLAGS += -std=c++17 -Wall -Wno-multichar -Isrc/core -Isrc/app
+CORE     := src/core/Json.cpp src/core/Run.cpp src/core/Source.cpp
+SRCS     := $(CORE) src/app/App.cpp src/app/MainWindow.cpp
+LIBS     := -lbe -lpackage
+
+ifneq ($(HAIKU_CROSS),)
+  # . <work>/env.sh from tools/haiku-arm64/make-sysroot.sh first
+  override CXXFLAGS += $(HAIKU_CROSS_CFLAGS)
+  override LDFLAGS  += $(HAIKU_CROSS_LDFLAGS)
+endif
+INSTALL_DIR := $(shell finddir B_USER_NONPACKAGED_DIRECTORY 2>/dev/null)/apps
+
+OBJS := $(patsubst %.cpp,obj/%.o,$(SRCS))
+
+all: $(NAME)
+
+obj/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+-include $(OBJS:.o=.d)
+
+$(NAME): $(OBJS) $(RDEF)
+	$(CXX) $(LDFLAGS) $(OBJS) -o $@ $(LIBS)
+	rc -o obj/$(NAME).rsrc $(RDEF)
+	xres -o $@ obj/$(NAME).rsrc
+	@if command -v mimeset >/dev/null 2>&1; then mimeset -f $@; fi
+
+test:
+	@mkdir -p obj
+	$(CXX) -std=c++17 -Wall -Isrc/core $(CORE) tests/test_core.cpp -o obj/test_core
+	./obj/test_core
+
+hpkg:
+	sh packaging/build-hpkg.sh
+
+install: all
+	mkdir -p "$(INSTALL_DIR)"
+	cp $(NAME) "$(INSTALL_DIR)/"
+
+clean:
+	rm -rf obj $(NAME)
+
+.PHONY: all test hpkg install clean
