@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include <Alert.h>
+#include <AppFileInfo.h>
 #include <Application.h>
 #include <Bitmap.h>
 #include <Button.h>
@@ -25,6 +26,11 @@
 #include <package/PackageInfo.h>
 #include <package/PackageInfoSet.h>
 #include <package/PackageRoster.h>
+#include <package/hpkg/NoErrorOutput.h>
+#include <package/hpkg/PackageContentHandler.h>
+#include <package/hpkg/PackageEntry.h>
+#include <package/hpkg/PackageEntryAttribute.h>
+#include <package/hpkg/PackageReader.h>
 
 #include <atomic>
 #include <map>
@@ -68,22 +74,93 @@ SettingsPath()
 }
 
 
-// Installed package name -> version, from the package kit.
-static std::map<std::string, BPackageVersion>
+struct Installed {
+	BPackageVersion version;
+	BPath file;		// the .hpkg
+	BPath root;		// where its contents are mounted
+};
+
+
+// Installed package name -> version and file, from the package kit.
+static std::map<std::string, Installed>
 InstalledPackages()
 {
-	std::map<std::string, BPackageVersion> installed;
+	std::map<std::string, Installed> installed;
 	BPackageRoster roster;
-	for (BPackageInstallationLocation location : {B_PACKAGE_INSTALLATION_LOCATION_SYSTEM,
-			B_PACKAGE_INSTALLATION_LOCATION_HOME}) {
+	struct { BPackageInstallationLocation location; directory_which packages, root; }
+		locations[] = {
+			{ B_PACKAGE_INSTALLATION_LOCATION_SYSTEM, B_SYSTEM_PACKAGES_DIRECTORY,
+				B_SYSTEM_DIRECTORY },
+			{ B_PACKAGE_INSTALLATION_LOCATION_HOME, B_USER_PACKAGES_DIRECTORY,
+				B_USER_CONFIG_DIRECTORY } };
+	for (const auto& l : locations) {
 		BPackageInfoSet packages;
-		if (roster.GetActivePackages(location, packages) != B_OK)
+		if (roster.GetActivePackages(l.location, packages) != B_OK)
 			continue;
+		BPath dir, root;
+		find_directory(l.packages, &dir);
+		find_directory(l.root, &root);
 		BPackageInfoSet::Iterator it = packages.GetIterator();
-		while (const BPackageInfo* info = it.Next())
-			installed[info->Name().String()] = info->Version();
+		while (const BPackageInfo* info = it.Next()) {
+			Installed& entry = installed[info->Name().String()];
+			entry.version = info->Version();
+			entry.file.SetTo(dir.Path(), info->FileName().String());
+			entry.root = root;
+		}
 	}
 	return installed;
+}
+
+
+// Finds a package's app: the first file with an icon or an app signature (the
+// icon may be in its resources only), preferring apps/.
+class IconFinder : public BPackageKit::BHPKG::BPackageContentHandler {
+public:
+	std::string fPath;
+
+	status_t HandleEntry(BPackageKit::BHPKG::BPackageEntry*) override { return B_OK; }
+	status_t HandleEntryDone(BPackageKit::BHPKG::BPackageEntry*) override { return B_OK; }
+	status_t HandlePackageAttribute(
+		const BPackageKit::BHPKG::BPackageInfoAttributeValue&) override { return B_OK; }
+	void HandleErrorOccurred() override {}
+
+	status_t HandleEntryAttribute(BPackageKit::BHPKG::BPackageEntry* entry,
+		BPackageKit::BHPKG::BPackageEntryAttribute* attribute) override
+	{
+		if (!S_ISREG(entry->Mode()) || (strcmp(attribute->Name(), "BEOS:ICON") != 0
+				&& strcmp(attribute->Name(), "BEOS:APP_SIG") != 0))
+			return B_OK;
+		std::string path = entry->Name();
+		for (const BPackageKit::BHPKG::BPackageEntry* p = entry->Parent(); p != nullptr;
+				p = p->Parent())
+			path = std::string(p->Name()) + "/" + path;
+		bool app = path.compare(0, 5, "apps/") == 0;
+		if (fPath.empty() || (app && fPath.compare(0, 5, "apps/") != 0))
+			fPath = path;
+		return B_OK;
+	}
+};
+
+
+// The icon of an installed package's app, or nullptr.
+static BBitmap*
+PackageIcon(const Installed& package, float size)
+{
+	BPackageKit::BHPKG::BNoErrorOutput quiet;
+	BPackageKit::BHPKG::BPackageReader reader(&quiet);
+	IconFinder finder;
+	if (reader.Init(package.file.Path()) != B_OK || reader.ParseContent(&finder) != B_OK
+		|| finder.fPath.empty())
+		return nullptr;
+	BPath path(package.root.Path(), finder.fPath.c_str());
+	BFile file(path.Path(), B_READ_ONLY);
+	BAppFileInfo info(&file);
+	BBitmap* icon = new BBitmap(BRect(0, 0, size - 1, size - 1), B_RGBA32);
+	if (info.InitCheck() != B_OK || info.GetIcon(icon, (icon_size)size) != B_OK) {
+		delete icon;
+		return nullptr;
+	}
+	return icon;
 }
 
 
@@ -107,6 +184,7 @@ public:
 
 	AppItem(const Source& source, const std::string& address)
 		: fSource(source), fAddress(address) {}
+	~AppItem() override { delete fIcon; }
 
 	Source fSource;
 	std::string fAddress;
@@ -120,6 +198,8 @@ public:
 	bool fInstallAfterCheck = false;
 	bool fPreview = false;		// drawn in the Add window: no action button
 	int fOrder = 0;				// installed vs latest: <0 update available
+	BBitmap* fIcon = nullptr;	// the installed app's icon
+	std::string fIconVersion;	// fInstalled when fIcon was read
 
 	std::string Name() const
 	{
@@ -139,16 +219,24 @@ public:
 		return fInstalled.empty() ? InstallAction : UpdateAction;
 	}
 
-	void SetInstalled(const std::map<std::string, BPackageVersion>& installed)
+	void SetInstalled(const std::map<std::string, Installed>& installed)
 	{
 		fInstalled.clear();
 		fOrder = 0;
 		auto found = installed.find(Name());
-		if (found == installed.end())
-			return;
-		fInstalled = found->second.ToString().String();
-		if (!fRelease.version.empty())
-			fOrder = found->second.Compare(BPackageVersion(fRelease.version.c_str()));
+		if (found != installed.end()) {
+			fInstalled = found->second.version.ToString().String();
+			if (!fRelease.version.empty())
+				fOrder = found->second.version.Compare(
+					BPackageVersion(fRelease.version.c_str()));
+		}
+		if (fInstalled != fIconVersion) {
+			// read the icon again only when the installed version changes
+			delete fIcon;
+			fIcon = fInstalled.empty() ? nullptr
+				: PackageIcon(found->second, roundf(42 * be_plain_font->Size() / 12));
+			fIconVersion = fInstalled;
+		}
 	}
 
 	std::string Forge() const
@@ -218,20 +306,26 @@ public:
 		float tile = roundf(42 * unit);
 		BRect box(frame.left + 12, floorf(mid - tile / 2), frame.left + 12 + tile - 1,
 			floorf(mid - tile / 2) + tile - 1);
-		owner->SetHighColor(tints[hash % 6]);
-		owner->FillRoundRect(box, 9 * unit, 9 * unit);
-		owner->SetHighColor(tint_color(tints[hash % 6], B_DARKEN_2_TINT));
-		owner->StrokeRoundRect(box, 9 * unit, 9 * unit);
-		BFont tileFont(be_bold_font);
-		tileFont.SetSize(18 * unit);
-		font_height tileHeight;
-		tileFont.GetHeight(&tileHeight);
-		std::string letter(1, toupper((unsigned char)name[0]));
-		owner->SetFont(&tileFont);
-		owner->SetHighColor(255, 255, 255);
-		owner->DrawString(letter.c_str(), BPoint(
-			box.left + (tile - tileFont.StringWidth(letter.c_str())) / 2,
-			mid + (tileHeight.ascent - tileHeight.descent) / 2));
+		if (fIcon != nullptr) {
+			owner->SetDrawingMode(B_OP_ALPHA);
+			owner->DrawBitmap(fIcon, fIcon->Bounds(), box);
+			owner->SetDrawingMode(B_OP_COPY);
+		} else {
+			owner->SetHighColor(tints[hash % 6]);
+			owner->FillRoundRect(box, 9 * unit, 9 * unit);
+			owner->SetHighColor(tint_color(tints[hash % 6], B_DARKEN_2_TINT));
+			owner->StrokeRoundRect(box, 9 * unit, 9 * unit);
+			BFont tileFont(be_bold_font);
+			tileFont.SetSize(18 * unit);
+			font_height tileHeight;
+			tileFont.GetHeight(&tileHeight);
+			std::string letter(1, toupper((unsigned char)name[0]));
+			owner->SetFont(&tileFont);
+			owner->SetHighColor(255, 255, 255);
+			owner->DrawString(letter.c_str(), BPoint(
+				box.left + (tile - tileFont.StringWidth(letter.c_str())) / 2,
+				mid + (tileHeight.ascent - tileHeight.descent) / 2));
+		}
 
 		BRect button = ButtonFrame(frame, &font);
 		float x = box.right + 14;
@@ -840,7 +934,7 @@ MainWindow::OpenPage(AppItem* item)
 void
 MainWindow::Refresh()
 {
-	std::map<std::string, BPackageVersion> installed = InstalledPackages();
+	std::map<std::string, Installed> installed = InstalledPackages();
 	int updates = 0, installing = 0;
 	bool checking = false;
 	for (int32 i = 0; i < fList->CountItems(); i++) {
