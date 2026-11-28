@@ -7,11 +7,13 @@ Add a project's address, for example `https://github.com/idumych/PowerVM`. Power
 reads the project's latest release through the forge's API, picks the `.hpkg` asset
 for this computer's architecture (x86_64 or arm64) and installs it with
 `pkgman install -y`. It checks every project when it starts, sends a notification
-when newer releases are out, and updates one app or all of them.
+when newer releases are out, and updates one app (each row has its own Install or
+Update button, with a progress bar while it downloads) or all of them. The Add app
+window shows the latest release as you type the address.
 
-![PowerUp's main window, tracking four GitHub projects and a test package with an update available](docs/screenshots/haiku-main-window.png)
+![PowerUp's main window: a test package with an update available, two apps from GitHub, and a GitHub project without releases](docs/screenshots/haiku-main-window.png)
 
-![The Add app window](docs/screenshots/haiku-add-app.png)
+![The Add app window, previewing PowerUp's own latest release](docs/screenshots/haiku-add-app.png)
 
 *Screenshots from Haiku R1/beta6. "hello" is the test package from `tests/fixture`.*
 

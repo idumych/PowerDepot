@@ -2,7 +2,9 @@
 
 #include "Json.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cstdlib>
 
 
 static bool
@@ -182,18 +184,21 @@ ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
 	}
 
 	std::vector<std::string> names, urls;
+	std::vector<long long> sizes;
 	if (kind == Source::GitLab) {
 		r.page = json["_links"]["self"].str;
 		for (const Json& link : json["assets"]["links"].items) {
 			names.push_back(link["name"].str);
 			urls.push_back(!link["direct_asset_url"].str.empty()
 				? link["direct_asset_url"].str : link["url"].str);
+			sizes.push_back(0);
 		}
 	} else {
 		r.page = json["html_url"].str;
 		for (const Json& asset : json["assets"].items) {
 			names.push_back(asset["name"].str);
 			urls.push_back(asset["browser_download_url"].str);
+			sizes.push_back(std::max(0LL, std::atoll(asset["size"].str.c_str())));
 		}
 	}
 
@@ -209,6 +214,7 @@ ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
 	}
 	r.assetName = names[i];
 	r.assetUrl = url;
+	r.size = sizes[i];
 	SplitPackageFile(r.assetName, r.package, r.version);
 	out = r;
 	return true;

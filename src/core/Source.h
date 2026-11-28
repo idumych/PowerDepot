@@ -34,6 +34,7 @@ struct Release {
 	std::string tag, page;			// tag name, release web page
 	std::string assetName, assetUrl;
 	std::string package, version;	// from assetName: NAME-VERSION-ARCH.hpkg
+	long long size = 0;				// bytes; 0 when the forge doesn't say (GitLab)
 };
 
 // Reads a forge's "latest release" JSON and picks the package for arch.

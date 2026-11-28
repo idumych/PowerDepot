@@ -81,12 +81,12 @@ static void
 TestRelease()
 {
 	const char* github = R"({"tag_name": "v0.3.1", "html_url": "https://github.com/a/b/releases/tag/v0.3.1",
-		"assets": [{"name": "b-0.3.1-1-x86_64.hpkg",
+		"assets": [{"name": "b-0.3.1-1-x86_64.hpkg", "size": 1900000,
 		"browser_download_url": "https://github.com/a/b/releases/download/v0.3.1/b-0.3.1-1-x86_64.hpkg"}]})";
 	Release r;
 	std::string e;
 	CHECK(ReadRelease(Source::GitHub, github, "x86_64", r, e));
-	CHECK(r.tag == "v0.3.1" && r.package == "b" && r.version == "0.3.1-1");
+	CHECK(r.tag == "v0.3.1" && r.package == "b" && r.version == "0.3.1-1" && r.size == 1900000);
 	CHECK(r.assetUrl.find("/download/v0.3.1/") != std::string::npos);
 	CHECK(!ReadRelease(Source::GitHub, github, "arm64", r, e) && e.find("arm64") != std::string::npos);
 
@@ -95,7 +95,7 @@ TestRelease()
 		"direct_asset_url": "https://gitlab.com/g/p/-/releases/1.0/downloads/p.hpkg"}]}})";
 	CHECK(ReadRelease(Source::GitLab, gitlab, "x86_64", r, e));
 	CHECK(r.assetUrl == "https://gitlab.com/g/p/-/releases/1.0/downloads/p.hpkg");
-	CHECK(r.page == "https://gitlab.com/g/p/-/releases/1.0");
+	CHECK(r.page == "https://gitlab.com/g/p/-/releases/1.0" && r.size == 0);
 
 	CHECK(!ReadRelease(Source::GitHub, R"({"message": "Not Found"})", "x86_64", r, e));
 	CHECK(!ReadRelease(Source::GitHub, "<html>", "x86_64", r, e));
