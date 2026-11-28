@@ -15,7 +15,6 @@
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <MessageRunner.h>
-#include <NodeInfo.h>
 #include <Notification.h>
 #include <Path.h>
 #include <Roster.h>
@@ -465,9 +464,13 @@ public:
 	{
 		float size = roundf(48 * be_plain_font->Size() / 12);
 		fIcon = new BBitmap(BRect(0, 0, size - 1, size - 1), B_RGBA32);
+		// BAppFileInfo reads the resources too: the arm64 build has no icon attribute
 		app_info info;
-		if (be_app->GetAppInfo(&info) != B_OK
-			|| BNodeInfo::GetTrackerIcon(&info.ref, fIcon, (icon_size)size) != B_OK) {
+		BFile file;
+		BAppFileInfo appInfo;
+		if (be_app->GetAppInfo(&info) != B_OK || file.SetTo(&info.ref, B_READ_ONLY) != B_OK
+			|| appInfo.SetTo(&file) != B_OK
+			|| appInfo.GetIcon(fIcon, (icon_size)size) != B_OK) {
 			delete fIcon;
 			fIcon = nullptr;
 		}
@@ -935,7 +938,7 @@ void
 MainWindow::Refresh()
 {
 	std::map<std::string, Installed> installed = InstalledPackages();
-	int updates = 0, installing = 0;
+	int updates = 0, installing = 0, installedCount = 0;
 	bool checking = false;
 	for (int32 i = 0; i < fList->CountItems(); i++) {
 		AppItem* item = static_cast<AppItem*>(fList->ItemAt(i));
@@ -943,6 +946,7 @@ MainWindow::Refresh()
 		if (item->CanInstall() && !item->fInstalled.empty())
 			updates++;
 		installing += item->fInstalling;
+		installedCount += !item->fInstalled.empty();
 		checking |= item->fBusy && !item->fInstalling;
 	}
 	fList->Invalidate();
@@ -953,6 +957,8 @@ MainWindow::Refresh()
 	else if (installing > 0)
 		title.SetToFormat(installing == 1 ? "Installing %d app" B_UTF8_ELLIPSIS
 			: "Installing %d apps" B_UTF8_ELLIPSIS, installing);
+	else if (updates == 0 && installedCount == 0)
+		title = "Nothing installed yet";
 	else if (updates == 0)
 		title = "Everything is up to date";
 	else if (updates == 1)
