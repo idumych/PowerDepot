@@ -1,9 +1,11 @@
 // Host-side tests of the portable core: make test
+#include "Defaults.h"
 #include "Json.h"
 #include "Run.h"
 #include "Search.h"
 #include "Source.h"
 
+#include <algorithm>
 #include <cstdio>
 
 static int failures = 0;
@@ -204,6 +206,31 @@ TestSearch()
 }
 
 
+static void
+TestDefaults()
+{
+	CHECK(DefaultApps().size() == 9);
+	CHECK(AddressKey("github.com/idumych/PowerVM/releases") == "https://github.com/idumych/powervm");
+	CHECK(AddressKey("not an address").empty());
+	CHECK(IsDefaultApp("https://github.com/IDUMYCH/powersnitch"));
+	CHECK(!IsDefaultApp("https://github.com/someone/powersnitch"));
+
+	// a new user gets all of them
+	CHECK(DefaultsToAdd({}, {}).size() == 9);
+	// listed ones (any spelling) aren't added twice
+	std::vector<std::string> add = DefaultsToAdd(
+		{"https://github.com/idumych/POWERSNITCH", "https://github.com/x/y"}, {});
+	CHECK(add.size() == 8);
+	CHECK(std::find(add.begin(), add.end(), "https://github.com/idumych/powersnitch") == add.end());
+	// removed ones stay removed
+	add = DefaultsToAdd({}, {AddressKey("https://github.com/idumych/powermix")});
+	CHECK(add.size() == 8);
+	CHECK(std::find(add.begin(), add.end(), "https://github.com/idumych/powermix") == add.end());
+	// all listed: nothing to add
+	CHECK(DefaultsToAdd(DefaultApps(), {}).empty());
+}
+
+
 int
 main()
 {
@@ -213,6 +240,7 @@ main()
 	TestRelease();
 	TestRun();
 	TestSearch();
+	TestDefaults();
 	printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
 	return failures != 0;
 }

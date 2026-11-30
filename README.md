@@ -11,8 +11,13 @@ when newer releases are out, and updates the selected app (with a progress bar i
 Status column while it downloads) or all of them. The list's columns (name, installed
 and latest version, status, forge, project) sort by a click on their title, and the
 sort, widths and order are remembered. The Add app window shows the latest release as
-you type the address. Open starts an installed app, like HaikuDepot's Open button;
-double-clicking a row does too, or shows the release page when there's nothing to open.
+you type the address, and fills it in when a project's address is on the clipboard.
+Open starts an installed app, like HaikuDepot's Open button; double-clicking a row
+does too, or shows the release page when there's nothing to open.
+
+The list starts with the Power apps (PowerUp itself, Powergram, PowerDesk, Power
+Theme, PowerVM, PowerSnitch, PowerMix, PowerPaint and PowerPlay), added but not
+installed. One you remove stays removed; adding it again by hand brings it back.
 
 Find apps (File ▸ Find apps…) searches GitHub, GitLab.com and Codeberg and shows only
 projects made for Haiku or Renku OS, judged by their topics, owner and description, so

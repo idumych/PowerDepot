@@ -43,6 +43,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "Defaults.h"
 #include "Run.h"
 #include "Search.h"
 #include "Source.h"
@@ -508,6 +509,40 @@ Em(float n)
 }
 
 
+// A column list whose last column takes the width left over, so no empty heading
+// shows after it. (The empty strip on the left stays: BColumnListView keeps a fixed
+// margin there for nested rows' triangles, whatever SetLatchWidth() says.)
+class ColumnList : public BColumnListView {
+public:
+	ColumnList(const char* name)
+		: BColumnListView(name, B_NAVIGABLE, B_FANCY_BORDER, true)
+	{
+		SetSelectionMode(B_SINGLE_SELECTION_LIST);
+	}
+
+	void FrameResized(float width, float height) override
+	{
+		BColumnListView::FrameResized(width, height);
+		BColumn* last = nullptr;
+		float used = 0;
+		for (int32 i = 0; i < CountColumns(); i++) {
+			BColumn* column = ColumnAt(i);
+			if (!column->IsVisible())
+				continue;
+			if (last != nullptr)
+				used += last->Width();
+			last = column;
+		}
+		if (last == nullptr)
+			return;
+		last->SetWidth(std::max(last->MinWidth(),
+			floorf(ScrollView()->Bounds().Width() - used)));
+		for (int32 i = 0; i < CountChildren(); i++)
+			ChildAt(i)->Invalidate();
+	}
+};
+
+
 // Sorts versions as versions (0.10 after 0.9); empty ones first.
 class VersionColumn : public BStringColumn {
 public:
@@ -896,8 +931,7 @@ public:
 		// clips instead of widening the window, and doesn't cap its width either
 		fStatus->SetExplicitMinSize(BSize(1, B_SIZE_UNSET));
 		fStatus->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
-		fResults = new BColumnListView("results", B_NAVIGABLE, B_FANCY_BORDER, true);
-		fResults->SetSelectionMode(B_SINGLE_SELECTION_LIST);
+		fResults = new ColumnList("results");
 		fResults->AddColumn(new BStringColumn("Name", Em(10), Em(4), Em(30), B_TRUNCATE_END),
 			kResultName);
 		fResults->AddColumn(new BStringColumn("Project", Em(12), Em(4), Em(30),
@@ -1262,8 +1296,7 @@ MainWindow::MainWindow()
 	fSubtitle = new BStringView("subtitle", "");
 	fSubtitle->SetHighUIColor(B_PANEL_TEXT_COLOR, B_LIGHTEN_1_TINT);
 
-	fList = new BColumnListView("apps", B_NAVIGABLE, B_FANCY_BORDER, true);
-	fList->SetSelectionMode(B_SINGLE_SELECTION_LIST);
+	fList = new ColumnList("apps");
 	float icon = roundf(16 * be_plain_font->Size() / 12) + 10;
 	fList->AddColumn(new BBitmapColumn("", icon, icon, icon, B_ALIGN_CENTER), kIconColumn);
 	fList->AddColumn(new BStringColumn("Name", Em(10), Em(4), Em(30), B_TRUNCATE_END),
@@ -1325,8 +1358,19 @@ MainWindow::MainWindow()
 		fList->LoadState(&columns);
 
 	const char* address;
-	for (int32 i = 0; settings.FindString("address", i, &address) == B_OK; i++)
+	std::vector<std::string> listed;
+	for (int32 i = 0; settings.FindString("address", i, &address) == B_OK; i++) {
 		Add(address, false, false);
+		listed.push_back(address);
+	}
+	// the author's apps, for everyone, except the ones this user removed
+	for (int32 i = 0; settings.FindString("removed", i, &address) == B_OK; i++)
+		fRemoved.push_back(address);
+	std::vector<std::string> defaults = DefaultsToAdd(listed, fRemoved);
+	for (const std::string& app : defaults)
+		Add(app.c_str(), false, false);
+	if (!defaults.empty())
+		SaveSettings();
 	Refresh();
 	fLaunchChecks = fList->CountRows();
 	PostMessage(MSG_CHECK);
@@ -1551,6 +1595,8 @@ MainWindow::SaveSettings()
 	settings.AddRect("frame", Frame());
 	for (AppRow* row : Rows())
 		settings.AddString("address", row->fItem->fAddress.c_str());
+	for (const std::string& key : fRemoved)
+		settings.AddString("removed", key.c_str());
 	BMessage columns;
 	fList->SaveState(&columns);
 	settings.AddMessage("columns", &columns);
@@ -1604,15 +1650,26 @@ MainWindow::MessageReceived(BMessage* message)
 			break;
 
 		case MSG_ADD:
-			Add(message->GetString("address", ""), true, message->GetBool("install", false));
+		{
+			const char* address = message->GetString("address", "");
+			// added by hand again: no longer one the user removed
+			std::string key = AddressKey(address);
+			fRemoved.erase(std::remove(fRemoved.begin(), fRemoved.end(), key), fRemoved.end());
+			Add(address, true, message->GetBool("install", false));
 			Refresh();
 			break;
+		}
 
 		case MSG_REMOVE:
 		{
 			AppRow* row = static_cast<AppRow*>(fList->CurrentSelection());
 			if (row == nullptr || row->fItem->fBusy)
 				break;
+			// one of the author's apps: don't add it back at the next launch
+			std::string key = AddressKey(row->fItem->fAddress);
+			if (IsDefaultApp(key)
+				&& std::find(fRemoved.begin(), fRemoved.end(), key) == fRemoved.end())
+				fRemoved.push_back(key);
 			fList->RemoveRow(row);
 			delete row;
 			SaveSettings();

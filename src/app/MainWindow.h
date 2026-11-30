@@ -5,6 +5,7 @@
 
 #include <time.h>
 
+#include <string>
 #include <vector>
 
 class AppItem;
@@ -51,6 +52,7 @@ private:
 	BMenuItem* fOpenAppItem;
 	BMessenger fAddWindow;
 	BMessenger fFindWindow;
+	std::vector<std::string> fRemoved;	// AddressKeys of default apps the user removed
 	time_t fLastCheck = 0;
 	int fLaunchChecks = 0;	// checks still running from launch, for the notification
 };
