@@ -6,20 +6,22 @@
 #include <Bitmap.h>
 #include <Button.h>
 #include <CheckBox.h>
+#include <Clipboard.h>
+#include <ColumnListView.h>
+#include <ColumnTypes.h>
 #include <ControlLook.h>
 #include <Directory.h>
 #include <File.h>
 #include <FindDirectory.h>
 #include <LayoutBuilder.h>
-#include <ListView.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <MessageRunner.h>
+#include <MimeType.h>
 #include <Notification.h>
 #include <Path.h>
 #include <Roster.h>
 #include <Screen.h>
-#include <ScrollView.h>
 #include <StringView.h>
 #include <TextControl.h>
 #include <package/PackageInfo.h>
@@ -31,6 +33,7 @@
 #include <package/hpkg/PackageEntryAttribute.h>
 #include <package/hpkg/PackageReader.h>
 
+#include <algorithm>
 #include <atomic>
 #include <map>
 #include <mutex>
@@ -41,6 +44,7 @@
 #include <unistd.h>
 
 #include "Run.h"
+#include "Search.h"
 #include "Source.h"
 
 using namespace BPackageKit;
@@ -53,13 +57,18 @@ enum {
 	MSG_UPDATE_ALL = 'upal',
 	MSG_CHECK = 'chck',
 	MSG_OPEN_PAGE = 'open',
+	MSG_OPEN_APP = 'opap',
 	MSG_SELECTED = 'slct',
 	MSG_CHECKED = 'chkd',
 	MSG_INSTALLED = 'insd',
 	MSG_PROGRESS = 'prog',
-	MSG_ROW_ACTION = 'rowa',
+	MSG_INVOKE = 'invk',
 	MSG_ADDRESS_CHANGED = 'adch',
 	MSG_LOOKUP = 'look',
+	MSG_FIND_WINDOW = 'find',
+	MSG_SEARCH = 'srch',
+	MSG_SEARCHED = 'srcd',
+	MSG_RESULT_SELECTED = 'rsel',
 };
 
 
@@ -111,13 +120,37 @@ InstalledPackages()
 }
 
 
+static std::string
+EntryPath(const BPackageKit::BHPKG::BPackageEntry* entry)
+{
+	std::string path = entry->Name();
+	for (const BPackageKit::BHPKG::BPackageEntry* p = entry->Parent(); p != nullptr;
+			p = p->Parent())
+		path = std::string(p->Name()) + "/" + path;
+	return path;
+}
+
+
 // Finds a package's app: the first file with an icon or an app signature (the
-// icon may be in its resources only), preferring apps/.
-class IconFinder : public BPackageKit::BHPKG::BPackageContentHandler {
+// icon may be in its resources only), preferring apps/; and its first Deskbar
+// menu link, which HaikuDepot's Open button launches too.
+class PackageScanner : public BPackageKit::BHPKG::BPackageContentHandler {
 public:
 	std::string fPath;
+	std::string fLink;		// e.g. data/deskbar/menu/Applications/PowerUp
+	std::string fLinkTarget;	// what the link points to, often relative
 
-	status_t HandleEntry(BPackageKit::BHPKG::BPackageEntry*) override { return B_OK; }
+	status_t HandleEntry(BPackageKit::BHPKG::BPackageEntry* entry) override
+	{
+		if (fLink.empty() && entry->SymlinkPath() != nullptr) {
+			std::string path = EntryPath(entry);
+			if (path.compare(0, 18, "data/deskbar/menu/") == 0) {
+				fLink = path;
+				fLinkTarget = entry->SymlinkPath();
+			}
+		}
+		return B_OK;
+	}
 	status_t HandleEntryDone(BPackageKit::BHPKG::BPackageEntry*) override { return B_OK; }
 	status_t HandlePackageAttribute(
 		const BPackageKit::BHPKG::BPackageInfoAttributeValue&) override { return B_OK; }
@@ -129,10 +162,7 @@ public:
 		if (!S_ISREG(entry->Mode()) || (strcmp(attribute->Name(), "BEOS:ICON") != 0
 				&& strcmp(attribute->Name(), "BEOS:APP_SIG") != 0))
 			return B_OK;
-		std::string path = entry->Name();
-		for (const BPackageKit::BHPKG::BPackageEntry* p = entry->Parent(); p != nullptr;
-				p = p->Parent())
-			path = std::string(p->Name()) + "/" + path;
+		std::string path = EntryPath(entry);
 		bool app = path.compare(0, 5, "apps/") == 0;
 		if (fPath.empty() || (app && fPath.compare(0, 5, "apps/") != 0))
 			fPath = path;
@@ -141,25 +171,52 @@ public:
 };
 
 
-// The icon of an installed package's app, or nullptr.
-static BBitmap*
-PackageIcon(const Installed& package, float size)
+struct PackageApp {
+	BBitmap* icon = nullptr;
+	BBitmap* smallIcon = nullptr;
+	std::string name;	// the Deskbar entry's name, "" without one
+	BPath launch;		// what that entry opens
+};
+
+
+// An installed package's app: its icon and Deskbar entry, each if found.
+static PackageApp
+ReadPackageApp(const Installed& package, float size, float smallSize)
 {
+	PackageApp app;
 	BPackageKit::BHPKG::BNoErrorOutput quiet;
 	BPackageKit::BHPKG::BPackageReader reader(&quiet);
-	IconFinder finder;
-	if (reader.Init(package.file.Path()) != B_OK || reader.ParseContent(&finder) != B_OK
-		|| finder.fPath.empty())
-		return nullptr;
-	BPath path(package.root.Path(), finder.fPath.c_str());
-	BFile file(path.Path(), B_READ_ONLY);
-	BAppFileInfo info(&file);
-	BBitmap* icon = new BBitmap(BRect(0, 0, size - 1, size - 1), B_RGBA32);
-	if (info.InitCheck() != B_OK || info.GetIcon(icon, (icon_size)size) != B_OK) {
-		delete icon;
-		return nullptr;
+	PackageScanner scanner;
+	if (reader.Init(package.file.Path()) != B_OK || reader.ParseContent(&scanner) != B_OK)
+		return app;
+
+	if (!scanner.fLink.empty()) {
+		app.name = scanner.fLink.substr(scanner.fLink.rfind('/') + 1);
+		if (scanner.fLinkTarget[0] == '/')
+			app.launch.SetTo(scanner.fLinkTarget.c_str());
+		else {
+			BPath link(package.root.Path(), scanner.fLink.c_str()), dir;
+			link.GetParent(&dir);
+			app.launch.SetTo(dir.Path(), scanner.fLinkTarget.c_str(), true);
+		}
 	}
-	return icon;
+
+	if (!scanner.fPath.empty()) {
+		BPath path(package.root.Path(), scanner.fPath.c_str());
+		BFile file(path.Path(), B_READ_ONLY);
+		BAppFileInfo info(&file);
+		auto read = [&](float edge) {
+			BBitmap* icon = new BBitmap(BRect(0, 0, edge - 1, edge - 1), B_RGBA32);
+			if (info.InitCheck() != B_OK || info.GetIcon(icon, (icon_size)edge) != B_OK) {
+				delete icon;
+				icon = nullptr;
+			}
+			return icon;
+		};
+		app.icon = read(size);
+		app.smallIcon = read(smallSize);
+	}
+	return app;
 }
 
 
@@ -175,15 +232,27 @@ Megabytes(long long bytes)
 }
 
 
+static std::string
+ForgeName(const Source& source)
+{
+	if (source.kind == Source::GitHub) return "GitHub";
+	if (source.kind == Source::GitLab) return "GitLab";
+	return source.base.find("codeberg.org") != std::string::npos ? "Codeberg" : "Forgejo";
+}
+
+
 // ── One tracked app ──
 
-class AppItem : public BListItem {
+class AppItem {
 public:
-	enum Action { NoAction, InstallAction, UpdateAction, OpenPageAction };
+	enum Action { NoAction, InstallAction, UpdateAction, OpenPageAction, OpenAppAction };
+	// in the order the Status column sorts them: updates first
+	enum Status { UpdateStatus, ErrorStatus, BusyStatus, NotInstalledStatus,
+		UpToDateStatus, NewerStatus, UncheckedStatus };
 
 	AppItem(const Source& source, const std::string& address)
 		: fSource(source), fAddress(address) {}
-	~AppItem() override { delete fIcon; }
+	~AppItem() { delete fIcon; delete fSmallIcon; }
 
 	Source fSource;
 	std::string fAddress;
@@ -195,10 +264,12 @@ public:
 	const char* fBusyText = "";
 	long long fBytes = -1;		// downloaded so far, -1 when not downloading
 	bool fInstallAfterCheck = false;
-	bool fPreview = false;		// drawn in the Add window: no action button
 	int fOrder = 0;				// installed vs latest: <0 update available
-	BBitmap* fIcon = nullptr;	// the installed app's icon
-	std::string fIconVersion;	// fInstalled when fIcon was read
+	BBitmap* fIcon = nullptr;	// the installed app's icon, for the preview
+	BBitmap* fSmallIcon = nullptr;	// and for the list
+	std::string fAppName;		// its Deskbar entry, "" without one
+	BPath fLaunch;				// what Open opens
+	std::string fIconVersion;	// fInstalled when the icons and fLaunch were read
 
 	std::string Name() const
 	{
@@ -210,12 +281,44 @@ public:
 		return !fBusy && !fRelease.tag.empty() && (fInstalled.empty() || fOrder < 0);
 	}
 
-	Action RowAction() const
+	bool CanOpen() const
 	{
-		if (fPreview || fBusy) return NoAction;
-		if (!fError.empty() && fRelease.tag.empty()) return OpenPageAction;
-		if (!CanInstall()) return NoAction;
-		return fInstalled.empty() ? InstallAction : UpdateAction;
+		return !fBusy && !fInstalled.empty() && !fAppName.empty();
+	}
+
+	Status StatusKind() const
+	{
+		if (fBusy) return BusyStatus;
+		if (!fError.empty()) return ErrorStatus;
+		if (fRelease.tag.empty()) return UncheckedStatus;
+		if (fInstalled.empty()) return NotInstalledStatus;
+		if (fOrder < 0) return UpdateStatus;
+		return fOrder > 0 ? NewerStatus : UpToDateStatus;
+	}
+
+	std::string StatusText() const
+	{
+		switch (StatusKind()) {
+			case BusyStatus:
+				if (fBytes < 0)
+					return fBusyText;
+				return "Downloading " + Megabytes(fBytes)
+					+ (fRelease.size > 0 ? " of " + Megabytes(fRelease.size) : "");
+			case ErrorStatus: return fError;
+			case UncheckedStatus: return "";
+			case NotInstalledStatus: return "Not installed";
+			case UpdateStatus: return "Update available";
+			case NewerStatus: return "Newer than the latest release";
+			default: return "Up to date";
+		}
+	}
+
+	// 0…1 while downloading, else -1
+	float Progress() const
+	{
+		if (!fBusy || fBytes < 0 || fRelease.size <= 0)
+			return -1;
+		return std::min(1.0, (double)fBytes / fRelease.size);
 	}
 
 	void SetInstalled(const std::map<std::string, Installed>& installed)
@@ -230,20 +333,23 @@ public:
 					BPackageVersion(fRelease.version.c_str()));
 		}
 		if (fInstalled != fIconVersion) {
-			// read the icon again only when the installed version changes
+			// read the package again only when the installed version changes
 			delete fIcon;
-			fIcon = fInstalled.empty() ? nullptr
-				: PackageIcon(found->second, roundf(42 * be_plain_font->Size() / 12));
+			delete fSmallIcon;
+			PackageApp app;
+			if (!fInstalled.empty()) {
+				float unit = be_plain_font->Size() / 12;
+				app = ReadPackageApp(found->second, roundf(42 * unit), roundf(16 * unit));
+			}
+			fIcon = app.icon;
+			fSmallIcon = app.smallIcon;
+			fAppName = app.name;
+			fLaunch = app.launch;
 			fIconVersion = fInstalled;
 		}
 	}
 
-	std::string Forge() const
-	{
-		if (fSource.kind == Source::GitHub) return "GitHub";
-		if (fSource.kind == Source::GitLab) return "GitLab";
-		return fSource.base.find("codeberg.org") != std::string::npos ? "Codeberg" : "Forgejo";
-	}
+	std::string Forge() const { return ForgeName(fSource); }
 
 	static float RowHeight(const BFont* font)
 	{
@@ -254,38 +360,18 @@ public:
 		return ceilf(std::max(text, 42 * font->Size() / 12) + 22);
 	}
 
-	static BRect ButtonFrame(BRect frame, const BFont* font)
+	// The release preview in the Add and Find windows: icon, name, version, state.
+	void DrawCard(BView* owner, BRect frame)
 	{
-		font_height plain;
-		font->GetHeight(&plain);
-		float w = ceilf(96 * font->Size() / 12), h = ceilf(plain.ascent + plain.descent + 12);
-		float top = floorf(frame.top + (frame.Height() - h) / 2);
-		return BRect(frame.right - 12 - w, top, frame.right - 12, top + h);
-	}
-
-	void Update(BView* owner, const BFont* font) override
-	{
-		BListItem::Update(owner, font);
-		SetHeight(RowHeight(font));
-	}
-
-	void DrawItem(BView* owner, BRect frame, bool) override
-	{
-		rgb_color background = ui_color(IsSelected()
-			? B_LIST_SELECTED_BACKGROUND_COLOR : B_LIST_BACKGROUND_COLOR);
-		rgb_color text = ui_color(IsSelected()
-			? B_LIST_SELECTED_ITEM_TEXT_COLOR : B_LIST_ITEM_TEXT_COLOR);
-		rgb_color dim = tint_color(text, IsSelected() ? B_NO_TINT : B_LIGHTEN_1_TINT);
+		rgb_color background = ui_color(B_LIST_BACKGROUND_COLOR);
+		rgb_color text = ui_color(B_LIST_ITEM_TEXT_COLOR);
+		rgb_color dim = tint_color(text, B_LIGHTEN_1_TINT);
 		// the system's green and red are too light to read on a light list
 		float darken = background.Brightness() > 127 ? B_DARKEN_3_TINT : B_NO_TINT;
 		rgb_color good = tint_color(ui_color(B_SUCCESS_COLOR), darken);
 		rgb_color bad = tint_color(ui_color(B_FAILURE_COLOR), darken);
 		owner->SetLowColor(background);
 		owner->FillRect(frame, B_SOLID_LOW);
-		if (!fPreview) {
-			owner->SetHighColor(tint_color(ui_color(B_LIST_BACKGROUND_COLOR), B_DARKEN_1_TINT));
-			owner->StrokeLine(frame.LeftBottom(), frame.RightBottom());
-		}
 
 		BFont font;
 		owner->GetFont(&font);
@@ -326,9 +412,8 @@ public:
 				mid + (tileHeight.ascent - tileHeight.descent) / 2));
 		}
 
-		BRect button = ButtonFrame(frame, &font);
 		float x = box.right + 14;
-		float right = fPreview ? frame.right - 12 : button.left - 14;
+		float right = frame.right - 12;
 		float nameWidth = floorf((right - x) * 0.45);
 		float x2 = x + nameWidth + 12;
 
@@ -405,54 +490,143 @@ public:
 			line(&small, dim, fOrder > 0 ? "Newer than the latest release" : "Up to date", y2);
 		}
 
-		// Action button, or a check mark when up to date
-		owner->SetFont(&font);
-		Action action = RowAction();
-		if (action != NoAction) {
-			const char* label = action == InstallAction ? "Install"
-				: action == UpdateAction ? "Update" : "Open page";
-			rgb_color base = ui_color(B_CONTROL_BACKGROUND_COLOR);
-			BRect r = button;
-			be_control_look->DrawButtonFrame(owner, r, r, base, background);
-			be_control_look->DrawButtonBackground(owner, r, r, base);
-			owner->SetHighColor(ui_color(B_CONTROL_TEXT_COLOR));
-			be_control_look->DrawLabel(owner, label, r, r, base, 0,
-				BAlignment(B_ALIGN_CENTER, B_ALIGN_MIDDLE));
-		} else if (!fPreview && !fBusy && fError.empty() && !fRelease.tag.empty()
-				&& !fInstalled.empty()) {
-			float c = button.right - 12 * unit;
-			owner->SetHighColor(good);
-			owner->SetPenSize(2.5 * unit);
-			owner->StrokeLine(BPoint(c - 13 * unit, mid), BPoint(c - 8 * unit, mid + 5 * unit));
-			owner->StrokeLine(BPoint(c - 8 * unit, mid + 5 * unit), BPoint(c, mid - 5 * unit));
-			owner->SetPenSize(1);
-		}
 		owner->SetFont(&font);
 	}
 };
 
 
-// Clicks on a row's button post MSG_ROW_ACTION instead of selecting only.
-class AppList : public BListView {
-public:
-	AppList() : BListView("apps") {}
+// ── The list of apps, in columns ──
 
-	void MouseDown(BPoint where) override
+enum { kIconColumn, kNameColumn, kInstalledColumn, kLatestColumn, kStatusColumn,
+	kForgeColumn, kProjectColumn };
+
+
+static float
+Em(float n)
+{
+	return ceilf(be_plain_font->StringWidth("m") * n);
+}
+
+
+// Sorts versions as versions (0.10 after 0.9); empty ones first.
+class VersionColumn : public BStringColumn {
+public:
+	VersionColumn(const char* title, float width)
+		: BStringColumn(title, width, width / 2, width * 3, B_TRUNCATE_END) {}
+
+	int CompareFields(BField* a, BField* b) override
 	{
-		int32 index = IndexOf(where);
-		AppItem* item = static_cast<AppItem*>(ItemAt(index));
-		BFont font;
-		GetFont(&font);
-		if (item != nullptr && item->RowAction() != AppItem::NoAction
-			&& AppItem::ButtonFrame(ItemFrame(index), &font).Contains(where)) {
-			Select(index);
-			BMessage action(MSG_ROW_ACTION);
-			action.AddString("address", item->fAddress.c_str());
-			Window()->PostMessage(&action);
-			return;
-		}
-		BListView::MouseDown(where);
+		const char* x = static_cast<BStringField*>(a)->String();
+		const char* y = static_cast<BStringField*>(b)->String();
+		if (*x == '\0' || *y == '\0')
+			return (*x != '\0') - (*y != '\0');
+		return BPackageVersion(x).Compare(BPackageVersion(y));
 	}
+};
+
+
+class StatusField : public BStringField {
+public:
+	StatusField() : BStringField("") {}
+
+	int fKind = AppItem::UncheckedStatus;
+	float fProgress = -1;
+};
+
+
+// Updates in green and errors in red, a progress bar while downloading; sorts
+// updates first, then errors.
+class StatusColumn : public BStringColumn {
+public:
+	StatusColumn(const char* title, float width)
+		: BStringColumn(title, width, width / 3, width * 3, B_TRUNCATE_END) {}
+
+	void DrawField(BField* field, BRect rect, BView* parent) override
+	{
+		StatusField* status = static_cast<StatusField*>(field);
+		if (status->fProgress >= 0) {
+			float unit = be_plain_font->Size() / 12;
+			BRect bar(rect.left + 6, rect.top + 3,
+				rect.left + 6 + std::min(rect.Width() * 0.4f, 80 * unit), rect.bottom - 3);
+			be_control_look->DrawStatusBar(parent, bar, bar,
+				ui_color(B_PANEL_BACKGROUND_COLOR), ui_color(B_STATUS_BAR_COLOR),
+				bar.left + bar.Width() * status->fProgress);
+			rect.left = bar.right + 2;
+		}
+		rgb_color high = parent->HighColor();
+		// the system's green and red are too light to read on a light list
+		float darken = parent->LowColor().Brightness() > 127 ? B_DARKEN_3_TINT : B_NO_TINT;
+		if (status->fKind == AppItem::UpdateStatus)
+			parent->SetHighColor(tint_color(ui_color(B_SUCCESS_COLOR), darken));
+		else if (status->fKind == AppItem::ErrorStatus)
+			parent->SetHighColor(tint_color(ui_color(B_FAILURE_COLOR), darken));
+		BStringColumn::DrawField(field, rect, parent);
+		parent->SetHighColor(high);
+	}
+
+	int CompareFields(BField* a, BField* b) override
+	{
+		int x = static_cast<StatusField*>(a)->fKind, y = static_cast<StatusField*>(b)->fKind;
+		return x != y ? x - y : BStringColumn::CompareFields(a, b);
+	}
+};
+
+
+// Haiku's icon for programs, for apps whose package has no icon.
+static BBitmap*
+GenericIcon()
+{
+	static BBitmap* icon = nullptr;
+	if (icon == nullptr) {
+		float size = roundf(16 * be_plain_font->Size() / 12);
+		icon = new BBitmap(BRect(0, 0, size - 1, size - 1), B_RGBA32);
+		if (BMimeType("application/x-vnd.Be-elfexecutable").GetIcon(icon,
+				(icon_size)size) != B_OK)
+			memset(icon->Bits(), 0, icon->BitsLength());
+	}
+	return icon;
+}
+
+
+class AppRow : public BRow {
+public:
+	AppRow(AppItem* item)
+		: BRow(std::max(roundf(16 * be_plain_font->Size() / 12) + 6,
+			be_plain_font->Size() + 10)),
+		  fItem(item)
+	{
+		SetField(new BBitmapField(nullptr), kIconColumn);
+		SetField(new BStringField(""), kNameColumn);
+		SetField(new BStringField(""), kInstalledColumn);
+		SetField(new BStringField(""), kLatestColumn);
+		SetField(new StatusField(), kStatusColumn);
+		SetField(new BStringField(""), kForgeColumn);
+		SetField(new BStringField(""), kProjectColumn);
+		Sync();
+	}
+
+	~AppRow() override { delete fItem; }
+
+	// Copies the app's state into the fields; BColumnListView::UpdateRow() after.
+	void Sync()
+	{
+		static_cast<BBitmapField*>(GetField(kIconColumn))->SetBitmap(
+			fItem->fSmallIcon != nullptr ? fItem->fSmallIcon : GenericIcon());
+		static_cast<BStringField*>(GetField(kNameColumn))->SetString(fItem->Name().c_str());
+		static_cast<BStringField*>(GetField(kInstalledColumn))->SetString(
+			fItem->fInstalled.c_str());
+		static_cast<BStringField*>(GetField(kLatestColumn))->SetString(
+			fItem->fRelease.version.c_str());
+		StatusField* status = static_cast<StatusField*>(GetField(kStatusColumn));
+		status->SetString(fItem->StatusText().c_str());
+		status->fKind = fItem->StatusKind();
+		status->fProgress = fItem->Progress();
+		static_cast<BStringField*>(GetField(kForgeColumn))->SetString(fItem->Forge().c_str());
+		static_cast<BStringField*>(GetField(kProjectColumn))->SetString(
+			fItem->fSource.path.c_str());
+	}
+
+	AppItem* fItem;
 };
 
 
@@ -519,7 +693,7 @@ public:
 		SetLowUIColor(B_LIST_BACKGROUND_COLOR);
 		FillRect(r, B_SOLID_LOW);
 		if (fItem != nullptr)
-			fItem->DrawItem(this, r, false);
+			fItem->DrawCard(this, r);
 		else {
 			font_height h;
 			GetFontHeight(&h);
@@ -550,6 +724,7 @@ ReadReleaseMessage(BMessage* message, Release& r)
 
 
 static void CheckThread(BMessenger target, std::string address, Source source);
+static void SearchThread(BMessenger target, int32 generation, SearchRequest request);
 
 
 // ── The "Add app" window ──
@@ -562,7 +737,19 @@ public:
 			| B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
 		  fTarget(target)
 	{
-		fAddress = new BTextControl("Project address", "", nullptr);
+		// a project address on the clipboard, as Obtainium does: copied from a browser
+		std::string copied;
+		if (be_clipboard->Lock()) {
+			const char* text;
+			ssize_t length;
+			if (BMessage* clip = be_clipboard->Data()) {
+				if (clip->FindData("text/plain", B_MIME_TYPE, (const void**)&text, &length)
+						== B_OK)
+					copied = ClipboardAddress(std::string(text, length));
+			}
+			be_clipboard->Unlock();
+		}
+		fAddress = new BTextControl("Project address", copied.c_str(), nullptr);
 		fAddress->SetModificationMessage(new BMessage(MSG_ADDRESS_CHANGED));
 		BStringView* hint = new BStringView("hint",
 			"For example https://github.com/owner/project, a GitLab or a Codeberg project.");
@@ -585,6 +772,10 @@ public:
 			.End();
 		add->MakeDefault(true);
 		fAddress->MakeFocus(true);
+		if (!copied.empty()) {
+			fAddress->TextView()->SelectAll();	// typing replaces it
+			PostMessage(MSG_LOOKUP);
+		}
 		CenterIn(target->Frame());
 	}
 
@@ -629,7 +820,6 @@ public:
 					|| !ParseSource(address, source, error))
 					break;	// an answer for an older address
 				AppItem* item = new AppItem(source, address);
-				item->fPreview = true;
 				item->fError = message->GetString("error", "");
 				if (item->fError.empty())
 					ReadReleaseMessage(message, item->fRelease);
@@ -669,6 +859,248 @@ private:
 };
 
 
+// ── The "Find apps" window ──
+
+enum { kResultName, kResultProject, kResultForge, kResultStars, kResultDescription };
+
+
+class ResultRow : public BRow {
+public:
+	ResultRow(const Project& project)
+		: BRow(be_plain_font->Size() + 10),
+		  fProject(project)
+	{
+		SetField(new BStringField(project.source.Name().c_str()), kResultName);
+		SetField(new BStringField(project.source.path.c_str()), kResultProject);
+		SetField(new BStringField(ForgeName(project.source).c_str()), kResultForge);
+		SetField(new BIntegerField((int32)std::min(project.stars, (long long)INT32_MAX)),
+			kResultStars);
+		SetField(new BStringField(project.description.c_str()), kResultDescription);
+	}
+
+	Project fProject;
+};
+
+
+class FindWindow : public BWindow {
+public:
+	FindWindow(BWindow* target)
+		: BWindow(BRect(0, 0, 560, 540), "Find apps", B_TITLED_WINDOW,
+			B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
+		  fTarget(target)
+	{
+		fQuery = new BTextControl("Search", "", nullptr);
+		BButton* search = new BButton("Search", new BMessage(MSG_SEARCH));
+		fStatus = new BStringView("status", "");
+		fStatus->SetHighUIColor(B_PANEL_TEXT_COLOR, B_LIGHTEN_1_TINT);
+		// clips instead of widening the window, and doesn't cap its width either
+		fStatus->SetExplicitMinSize(BSize(1, B_SIZE_UNSET));
+		fStatus->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+		fResults = new BColumnListView("results", B_NAVIGABLE, B_FANCY_BORDER, true);
+		fResults->SetSelectionMode(B_SINGLE_SELECTION_LIST);
+		fResults->AddColumn(new BStringColumn("Name", Em(10), Em(4), Em(30), B_TRUNCATE_END),
+			kResultName);
+		fResults->AddColumn(new BStringColumn("Project", Em(12), Em(4), Em(30),
+			B_TRUNCATE_MIDDLE), kResultProject);
+		fResults->AddColumn(new BStringColumn("Forge", Em(5), Em(3), Em(10), B_TRUNCATE_END),
+			kResultForge);
+		fResults->AddColumn(new BIntegerColumn("Stars", Em(6), Em(4), Em(10), B_ALIGN_RIGHT),
+			kResultStars);
+		fResults->AddColumn(new BStringColumn("Description", Em(24), Em(6), Em(80),
+			B_TRUNCATE_END), kResultDescription);
+		fResults->SetSortColumn(fResults->ColumnAt(kResultStars), false, false);
+		fResults->SetSelectionMessage(new BMessage(MSG_RESULT_SELECTED));
+		fResults->SetInvocationMessage(new BMessage(MSG_ADD));
+		float unit = be_plain_font->Size() / 12;
+		fResults->SetExplicitMinSize(BSize(480 * unit, 260 * unit));
+		fPreview = new PreviewView();
+		fPreview->SetExplicitMaxSize(
+			BSize(B_SIZE_UNLIMITED, AppItem::RowHeight(be_plain_font)));
+		fPreview->Set(nullptr, "Select a project to see its latest release.");
+		fInstallNow = new BCheckBox("Install it now", nullptr);
+		fInstallNow->SetValue(B_CONTROL_ON);
+		fAdd = new BButton("Add", new BMessage(MSG_ADD));
+		fAdd->SetEnabled(false);
+		BLayoutBuilder::Group<>(this, B_VERTICAL)
+			.SetInsets(B_USE_WINDOW_INSETS)
+			.AddGroup(B_HORIZONTAL)
+				.Add(fQuery)
+				.Add(search)
+			.End()
+			.Add(fStatus)
+			.Add(fResults, 1)
+			.Add(fPreview)
+			.AddGroup(B_HORIZONTAL)
+				.Add(fInstallNow)
+				.AddGlue()
+				.Add(new BButton("Close", new BMessage(B_QUIT_REQUESTED)))
+				.Add(fAdd)
+			.End();
+		search->MakeDefault(true);
+		fQuery->MakeFocus(true);
+		CenterIn(target->Frame());
+		PostMessage(MSG_SEARCH);	// popular projects to start with
+	}
+
+	void MessageReceived(BMessage* message) override
+	{
+		switch (message->what) {
+			case MSG_FIND_WINDOW:
+				Activate();
+				break;
+
+			case MSG_SEARCH:
+			{
+				// GitHub allows 10 searches a minute without an account, and each
+				// search here is two: search when asked, not while typing
+				std::vector<SearchRequest> requests = SearchRequests(fQuery->Text());
+				fGeneration++;
+				fPending = requests.size();
+				fProjects.clear();
+				fErrors.clear();
+				_ShowResults();
+				for (const SearchRequest& request : requests)
+					std::thread(SearchThread, BMessenger(this), fGeneration, request).detach();
+				break;
+			}
+
+			case MSG_SEARCHED:
+			{
+				if (message->GetInt32("generation", -1) != fGeneration)
+					break;	// an answer to an older search
+				fPending--;
+				std::string forge = message->GetString("forge", "");
+				const char* error = message->GetString("error", nullptr);
+				if (error != nullptr) {
+					std::string line = forge + ": " + error;
+					if (std::find(fErrors.begin(), fErrors.end(), line) == fErrors.end())
+						fErrors.push_back(line);
+				}
+				std::vector<Project> more;
+				BMessage found;
+				for (int32 i = 0; message->FindMessage("project", i, &found) == B_OK; i++) {
+					Project p;
+					std::string parseError;
+					if (!ParseSource(found.GetString("address", ""), p.source, parseError))
+						continue;
+					p.description = found.GetString("description", "");
+					p.stars = found.GetInt64("stars", 0);
+					const char* topic;
+					for (int32 t = 0; found.FindString("topic", t, &topic) == B_OK; t++)
+						p.topics.push_back(topic);
+					more.push_back(p);
+				}
+				MergeProjects(fProjects, more);
+				_ShowResults();
+				break;
+			}
+
+			case MSG_RESULT_SELECTED:
+			{
+				ResultRow* item = _Selected();
+				fAdd->SetEnabled(item != nullptr);
+				if (item == nullptr) {
+					fPreview->Set(nullptr, "Select a project to see its latest release.");
+					break;
+				}
+				if (item->fProject.source.WebUrl() == fPreviewAddress)
+					break;	// the same project after the list was rebuilt
+				fPreviewAddress = item->fProject.source.WebUrl();
+				fPreview->Set(nullptr, "Looking up the latest release" B_UTF8_ELLIPSIS);
+				std::thread(CheckThread, BMessenger(this), fPreviewAddress,
+					item->fProject.source).detach();
+				break;
+			}
+
+			case MSG_CHECKED:
+			{
+				ResultRow* selected = _Selected();
+				const char* address = message->GetString("address", "");
+				if (selected == nullptr || selected->fProject.source.WebUrl() != address)
+					break;	// an answer for another project
+				AppItem* item = new AppItem(selected->fProject.source, address);
+				item->fError = message->GetString("error", "");
+				if (item->fError.empty())
+					ReadReleaseMessage(message, item->fRelease);
+				item->SetInstalled(InstalledPackages());
+				fPreview->Set(item, "");
+				break;
+			}
+
+			case MSG_ADD:
+			{
+				ResultRow* item = _Selected();
+				if (item == nullptr)
+					break;
+				BMessage add(MSG_ADD);
+				add.AddString("address", item->fProject.source.WebUrl().c_str());
+				add.AddBool("install", fInstallNow->Value() == B_CONTROL_ON);
+				fTarget->PostMessage(&add);
+				// stays open, to add more
+				BString text;
+				text.SetToFormat("Added %s to your apps.", item->fProject.source.Name().c_str());
+				fStatus->SetText(text);
+				break;
+			}
+
+			default:
+				BWindow::MessageReceived(message);
+		}
+	}
+
+private:
+	ResultRow* _Selected() const
+	{
+		return static_cast<ResultRow*>(fResults->CurrentSelection());
+	}
+
+	// Rebuilds the list from fProjects, keeping the selection, and says how it went.
+	void _ShowResults()
+	{
+		ResultRow* selected = _Selected();
+		std::string keep = selected != nullptr ? selected->fProject.source.WebUrl() : "";
+		fResults->Clear();
+		for (const Project& p : fProjects) {
+			ResultRow* row = new ResultRow(p);
+			fResults->AddRow(row);
+			if (p.source.WebUrl() == keep)
+				fResults->AddToSelection(row);
+		}
+		if (_Selected() == nullptr) {
+			fPreviewAddress.clear();
+			fPreview->Set(nullptr, "Select a project to see its latest release.");
+			fAdd->SetEnabled(false);
+		}
+
+		BString status;
+		if (fPending > 0)
+			status = "Searching" B_UTF8_ELLIPSIS;
+		else if (fProjects.empty())
+			status = "No projects for Haiku or Renku found.";
+		else if (fProjects.size() == 1)
+			status = "1 project for Haiku or Renku.";
+		else
+			status.SetToFormat("%d projects for Haiku or Renku.", (int)fProjects.size());
+		for (const std::string& error : fErrors)
+			status << "  " << error.c_str();
+		fStatus->SetText(status);
+	}
+
+	BWindow* fTarget;
+	BTextControl* fQuery;
+	BStringView* fStatus;
+	BColumnListView* fResults;
+	PreviewView* fPreview;
+	BCheckBox* fInstallNow;
+	BButton* fAdd;
+	std::vector<Project> fProjects;
+	std::vector<std::string> fErrors;
+	std::string fPreviewAddress;
+	int32 fGeneration = 0;
+	int fPending = 0;
+};
+
+
 // ── Work off the window thread ──
 
 static std::mutex sInstallLock;		// one pkgman at a time
@@ -698,6 +1130,41 @@ CheckThread(BMessenger target, std::string address, Source source)
 		reply.AddInt64("size", release.size);
 	} else
 		reply.AddString("error", error.c_str());
+	target.SendMessage(&reply);
+}
+
+
+static void
+SearchThread(BMessenger target, int32 generation, SearchRequest request)
+{
+	BMessage reply(MSG_SEARCHED);
+	reply.AddInt32("generation", generation);
+	reply.AddString("forge", request.forge.c_str());
+	std::string output, error;
+	std::vector<Project> projects;
+	int status = Run({"curl", "-fsSL", "--max-time", "30", "-A", "PowerUp",
+		"-H", "Accept: application/json", request.url}, output);
+	if (status == -1)
+		error = "curl is missing (pkgman install curl).";
+	else if (status == 22)
+		error = "Refused the search (try again in a minute).";
+	else if (status != 0)
+		error = "Couldn't be reached.";
+	else
+		ReadSearch(request.kind, output, projects, error);
+	if (!error.empty())
+		reply.AddString("error", error.c_str());
+	for (const Project& p : projects) {
+		if (!ForHaikuOrRenku(p))
+			continue;	// filtered here: fewer to send
+		BMessage found;
+		found.AddString("address", p.source.WebUrl().c_str());
+		found.AddString("description", p.description.c_str());
+		found.AddInt64("stars", p.stars);
+		for (const std::string& topic : p.topics)
+			found.AddString("topic", topic.c_str());
+		reply.AddMessage("project", &found);
+	}
 	target.SendMessage(&reply);
 }
 
@@ -765,12 +1232,15 @@ MainWindow::MainWindow()
 	BMenuBar* menuBar = new BMenuBar("menu");
 	BMenu* menu = new BMenu("File");
 	menu->AddItem(new BMenuItem("Add app" B_UTF8_ELLIPSIS, new BMessage(MSG_ADD_WINDOW), 'N'));
+	menu->AddItem(new BMenuItem("Find apps" B_UTF8_ELLIPSIS, new BMessage(MSG_FIND_WINDOW),
+		'F'));
 	menu->AddSeparatorItem();
-	menu->AddItem(new BMenuItem("About PowerUp" B_UTF8_ELLIPSIS,
-		new BMessage(B_ABOUT_REQUESTED)));
+	BMenuItem* about = new BMenuItem("About PowerUp" B_UTF8_ELLIPSIS,
+		new BMessage(B_ABOUT_REQUESTED));
+	about->SetTarget(be_app);
+	menu->AddItem(about);
 	menu->AddSeparatorItem();
 	menu->AddItem(new BMenuItem("Quit", new BMessage(B_QUIT_REQUESTED), 'Q'));
-	menu->ItemAt(2)->SetTarget(be_app);
 	menuBar->AddItem(menu);
 
 	menu = new BMenu("App");
@@ -778,6 +1248,7 @@ MainWindow::MainWindow()
 	menu->AddItem(fUpdateAllItem = new BMenuItem("Update all", new BMessage(MSG_UPDATE_ALL)));
 	menu->AddItem(new BMenuItem("Check for updates", new BMessage(MSG_CHECK), 'R'));
 	menu->AddSeparatorItem();
+	menu->AddItem(fOpenAppItem = new BMenuItem("Open", new BMessage(MSG_OPEN_APP), 'O'));
 	menu->AddItem(fOpenPageItem = new BMenuItem("Open release page",
 		new BMessage(MSG_OPEN_PAGE)));
 	menu->AddSeparatorItem();
@@ -791,12 +1262,26 @@ MainWindow::MainWindow()
 	fSubtitle = new BStringView("subtitle", "");
 	fSubtitle->SetHighUIColor(B_PANEL_TEXT_COLOR, B_LIGHTEN_1_TINT);
 
-	fList = new AppList();
+	fList = new BColumnListView("apps", B_NAVIGABLE, B_FANCY_BORDER, true);
+	fList->SetSelectionMode(B_SINGLE_SELECTION_LIST);
+	float icon = roundf(16 * be_plain_font->Size() / 12) + 10;
+	fList->AddColumn(new BBitmapColumn("", icon, icon, icon, B_ALIGN_CENTER), kIconColumn);
+	fList->AddColumn(new BStringColumn("Name", Em(10), Em(4), Em(30), B_TRUNCATE_END),
+		kNameColumn);
+	fList->AddColumn(new VersionColumn("Installed", Em(6)), kInstalledColumn);
+	fList->AddColumn(new VersionColumn("Latest", Em(6)), kLatestColumn);
+	fList->AddColumn(new StatusColumn("Status", Em(13)), kStatusColumn);
+	fList->AddColumn(new BStringColumn("Forge", Em(5), Em(3), Em(10), B_TRUNCATE_END),
+		kForgeColumn);
+	fList->AddColumn(new BStringColumn("Project", Em(12), Em(4), Em(30),
+		B_TRUNCATE_MIDDLE), kProjectColumn);
+	fList->SetSortColumn(fList->ColumnAt(kNameColumn), false, true);
 	fList->SetSelectionMessage(new BMessage(MSG_SELECTED));
-	fList->SetInvocationMessage(new BMessage(MSG_OPEN_PAGE));
-	BScrollView* scroll = new BScrollView("scroll", fList, 0, false, true);
+	fList->SetInvocationMessage(new BMessage(MSG_INVOKE));
 
 	fRemoveButton = new BButton("Remove", new BMessage(MSG_REMOVE));
+	fOpenButton = new BButton("Open", new BMessage(MSG_OPEN_APP));
+	fInstallButton = new BButton("Install", new BMessage(MSG_INSTALL));
 	fUpdateAllButton = new BButton("Update all", new BMessage(MSG_UPDATE_ALL));
 
 	BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
@@ -813,11 +1298,14 @@ MainWindow::MainWindow()
 				.Add(new BButton("Check for updates", new BMessage(MSG_CHECK)))
 				.Add(fUpdateAllButton)
 			.End()
-			.Add(scroll)
+			.Add(fList)
 			.AddGroup(B_HORIZONTAL)
 				.Add(new BButton("Add app" B_UTF8_ELLIPSIS, new BMessage(MSG_ADD_WINDOW)))
+				.Add(new BButton("Find apps" B_UTF8_ELLIPSIS, new BMessage(MSG_FIND_WINDOW)))
 				.Add(fRemoveButton)
 				.AddGlue()
+				.Add(fOpenButton)
+				.Add(fInstallButton)
 			.End()
 		.End();
 
@@ -831,12 +1319,16 @@ MainWindow::MainWindow()
 		ResizeTo(frame.Width(), frame.Height());
 	} else
 		CenterOnScreen();
+	// column widths, order and sorting
+	BMessage columns;
+	if (settings.FindMessage("columns", &columns) == B_OK)
+		fList->LoadState(&columns);
 
 	const char* address;
 	for (int32 i = 0; settings.FindString("address", i, &address) == B_OK; i++)
 		Add(address, false, false);
 	Refresh();
-	fLaunchChecks = fList->CountItems();
+	fLaunchChecks = fList->CountRows();
 	PostMessage(MSG_CHECK);
 }
 
@@ -849,22 +1341,53 @@ MainWindow::QuitRequested()
 }
 
 
+// A copy of the rows: UpdateRow() sorts the list again, moving rows under a loop.
+std::vector<AppRow*>
+MainWindow::Rows() const
+{
+	std::vector<AppRow*> rows;
+	for (int32 i = 0; i < fList->CountRows(); i++)
+		rows.push_back(static_cast<AppRow*>(fList->RowAt(i)));
+	return rows;
+}
+
+
 AppItem*
 MainWindow::Selected() const
 {
-	return static_cast<AppItem*>(fList->ItemAt(fList->CurrentSelection()));
+	AppRow* row = static_cast<AppRow*>(fList->CurrentSelection());
+	return row != nullptr ? row->fItem : nullptr;
 }
 
 
 AppItem*
 MainWindow::Find(const char* address) const
 {
-	for (int32 i = 0; i < fList->CountItems(); i++) {
-		AppItem* item = static_cast<AppItem*>(fList->ItemAt(i));
-		if (item->fAddress == address)
-			return item;
-	}
+	for (AppRow* row : Rows())
+		if (row->fItem->fAddress == address)
+			return row->fItem;
 	return nullptr;
+}
+
+
+void
+MainWindow::Redraw(AppItem* item)
+{
+	for (AppRow* row : Rows()) {
+		if (row->fItem == item) {
+			row->Sync();
+			fList->UpdateRow(row);
+		}
+	}
+}
+
+
+void
+MainWindow::Select(AppRow* row)
+{
+	fList->DeselectAll();
+	fList->AddToSelection(row);
+	fList->ScrollTo(row);
 }
 
 
@@ -875,20 +1398,20 @@ MainWindow::Add(const char* address, bool check, bool install)
 	std::string error;
 	if (!ParseSource(address, source, error))
 		return;
-	for (int32 i = 0; i < fList->CountItems(); i++) {
-		AppItem* item = static_cast<AppItem*>(fList->ItemAt(i));
-		if (item->fSource.WebUrl() == source.WebUrl()) {
-			fList->Select(i);
+	for (AppRow* row : Rows()) {
+		if (row->fItem->fSource.WebUrl() == source.WebUrl()) {
+			Select(row);
 			if (install)
-				Install(item);
+				Install(row->fItem);
 			return;
 		}
 	}
 	AppItem* item = new AppItem(source, address);
 	item->fInstallAfterCheck = install;
-	fList->AddItem(item);
+	AppRow* row = new AppRow(item);
+	fList->AddRow(row);
 	if (check) {
-		fList->Select(fList->CountItems() - 1);
+		Select(row);
 		Check(item);
 		SaveSettings();
 	}
@@ -903,7 +1426,7 @@ MainWindow::Check(AppItem* item)
 	item->fBusy = true;
 	item->fBusyText = "Checking" B_UTF8_ELLIPSIS;
 	item->fError.clear();
-	fList->InvalidateItem(fList->IndexOf(item));
+	Redraw(item);
 	std::thread(CheckThread, BMessenger(this), item->fAddress, item->fSource).detach();
 }
 
@@ -917,7 +1440,7 @@ MainWindow::Install(AppItem* item)
 	item->fInstalling = true;
 	item->fBusyText = "Waiting" B_UTF8_ELLIPSIS;
 	item->fError.clear();
-	fList->InvalidateItem(fList->IndexOf(item));
+	Redraw(item);
 	std::thread(InstallThread, BMessenger(this), item->fAddress, item->fRelease).detach();
 	Refresh();
 }
@@ -935,24 +1458,43 @@ MainWindow::OpenPage(AppItem* item)
 
 
 void
+MainWindow::OpenApp(AppItem* item)
+{
+	if (!item->CanOpen())
+		return;
+	entry_ref ref;
+	status_t status = get_ref_for_path(item->fLaunch.Path(), &ref);
+	if (status == B_OK)
+		status = be_roster->Launch(&ref);
+	if (status != B_OK && status != B_ALREADY_RUNNING) {
+		BString text;
+		text.SetToFormat("Could not open %s: %s", item->fAppName.c_str(), strerror(status));
+		(new BAlert("Open", text.String(), "OK", nullptr, nullptr, B_WIDTH_AS_USUAL,
+			B_WARNING_ALERT))->Go();
+	}
+}
+
+
+void
 MainWindow::Refresh()
 {
 	std::map<std::string, Installed> installed = InstalledPackages();
 	int updates = 0, installing = 0, installedCount = 0;
 	bool checking = false;
-	for (int32 i = 0; i < fList->CountItems(); i++) {
-		AppItem* item = static_cast<AppItem*>(fList->ItemAt(i));
+	for (AppRow* row : Rows()) {
+		AppItem* item = row->fItem;
 		item->SetInstalled(installed);
+		row->Sync();
+		fList->UpdateRow(row);
 		if (item->CanInstall() && !item->fInstalled.empty())
 			updates++;
 		installing += item->fInstalling;
 		installedCount += !item->fInstalled.empty();
 		checking |= item->fBusy && !item->fInstalling;
 	}
-	fList->Invalidate();
 
 	BString title;
-	if (fList->IsEmpty())
+	if (fList->CountRows() == 0)
 		title = "No apps yet";
 	else if (installing > 0)
 		title.SetToFormat(installing == 1 ? "Installing %d app" B_UTF8_ELLIPSIS
@@ -968,7 +1510,7 @@ MainWindow::Refresh()
 	fTitle->SetText(title);
 
 	BString subtitle;
-	int32 count = fList->CountItems();
+	int32 count = fList->CountRows();
 	if (count == 0)
 		subtitle = "Add a project's address to install its app.";
 	else {
@@ -988,6 +1530,12 @@ MainWindow::Refresh()
 	bool update = item != nullptr && !item->fInstalled.empty();
 	fInstallItem->SetLabel(update ? "Update" : "Install");
 	fInstallItem->SetEnabled(item != nullptr && item->CanInstall());
+	fInstallButton->SetLabel(fInstallItem->Label());
+	fInstallButton->SetEnabled(fInstallItem->IsEnabled());
+	bool open = item != nullptr && item->CanOpen();
+	fOpenAppItem->SetLabel(open ? ("Open " + item->fAppName).c_str() : "Open");
+	fOpenAppItem->SetEnabled(open);
+	fOpenButton->SetEnabled(open);
 	fRemoveButton->SetEnabled(item != nullptr && !item->fBusy);
 	fRemoveItem->SetEnabled(fRemoveButton->IsEnabled());
 	fOpenPageItem->SetEnabled(item != nullptr);
@@ -1001,9 +1549,11 @@ MainWindow::SaveSettings()
 {
 	BMessage settings;
 	settings.AddRect("frame", Frame());
-	for (int32 i = 0; i < fList->CountItems(); i++)
-		settings.AddString("address",
-			static_cast<AppItem*>(fList->ItemAt(i))->fAddress.c_str());
+	for (AppRow* row : Rows())
+		settings.AddString("address", row->fItem->fAddress.c_str());
+	BMessage columns;
+	fList->SaveState(&columns);
+	settings.AddMessage("columns", &columns);
 	BFile file(SettingsPath().Path(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
 	if (file.InitCheck() == B_OK)
 		settings.Flatten(&file);
@@ -1014,11 +1564,9 @@ void
 MainWindow::MaybeNotify()
 {
 	int updates = 0;
-	for (int32 i = 0; i < fList->CountItems(); i++) {
-		AppItem* item = static_cast<AppItem*>(fList->ItemAt(i));
-		if (item->CanInstall() && !item->fInstalled.empty())
+	for (AppRow* row : Rows())
+		if (row->fItem->CanInstall() && !row->fItem->fInstalled.empty())
 			updates++;
-	}
 	if (updates == 0)
 		return;
 	BNotification notification(B_INFORMATION_NOTIFICATION);
@@ -1047,6 +1595,14 @@ MainWindow::MessageReceived(BMessage* message)
 			}
 			break;
 
+		case MSG_FIND_WINDOW:
+			if (fFindWindow.SendMessage(MSG_FIND_WINDOW) != B_OK) {
+				FindWindow* window = new FindWindow(this);
+				fFindWindow = BMessenger(window);
+				window->Show();
+			}
+			break;
+
 		case MSG_ADD:
 			Add(message->GetString("address", ""), true, message->GetBool("install", false));
 			Refresh();
@@ -1054,11 +1610,11 @@ MainWindow::MessageReceived(BMessage* message)
 
 		case MSG_REMOVE:
 		{
-			AppItem* item = Selected();
-			if (item == nullptr || item->fBusy)
+			AppRow* row = static_cast<AppRow*>(fList->CurrentSelection());
+			if (row == nullptr || row->fItem->fBusy)
 				break;
-			fList->RemoveItem(item);
-			delete item;
+			fList->RemoveRow(row);
+			delete row;
 			SaveSettings();
 			Refresh();
 			break;
@@ -1069,29 +1625,30 @@ MainWindow::MessageReceived(BMessage* message)
 				Install(item);
 			break;
 
-		case MSG_ROW_ACTION:
-		{
-			AppItem* item = Find(message->GetString("address", ""));
-			if (item == nullptr)
-				break;
-			if (item->RowAction() == AppItem::OpenPageAction)
-				OpenPage(item);
-			else
-				Install(item);
-			break;
-		}
-
-		case MSG_UPDATE_ALL:
-			for (int32 i = 0; i < fList->CountItems(); i++) {
-				AppItem* item = static_cast<AppItem*>(fList->ItemAt(i));
-				if (!item->fInstalled.empty())
-					Install(item);
+		case MSG_INVOKE:
+			// a double click: the app if it can be opened, else its release page
+			if (AppItem* item = Selected()) {
+				if (item->CanOpen())
+					OpenApp(item);
+				else
+					OpenPage(item);
 			}
 			break;
 
+		case MSG_OPEN_APP:
+			if (AppItem* item = Selected())
+				OpenApp(item);
+			break;
+
+		case MSG_UPDATE_ALL:
+			for (AppRow* row : Rows())
+				if (!row->fItem->fInstalled.empty())
+					Install(row->fItem);
+			break;
+
 		case MSG_CHECK:
-			for (int32 i = 0; i < fList->CountItems(); i++)
-				Check(static_cast<AppItem*>(fList->ItemAt(i)));
+			for (AppRow* row : Rows())
+				Check(row->fItem);
 			Refresh();
 			break;
 
@@ -1133,7 +1690,7 @@ MainWindow::MessageReceived(BMessage* message)
 			if (item->fBytes < 0)
 				item->fBusyText = item->fInstalled.empty()
 					? "Installing" B_UTF8_ELLIPSIS : "Updating" B_UTF8_ELLIPSIS;
-			fList->InvalidateItem(fList->IndexOf(item));
+			Redraw(item);
 			break;
 		}
 

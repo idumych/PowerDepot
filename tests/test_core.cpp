@@ -1,6 +1,7 @@
 // Host-side tests of the portable core: make test
 #include "Json.h"
 #include "Run.h"
+#include "Search.h"
 #include "Source.h"
 
 #include <cstdio>
@@ -49,6 +50,15 @@ TestParseSource()
 	CHECK(!ParseSource("https://github.com/a/b;rm -rf", s, e));
 	CHECK(!ParseSource("https://github.com/../etc", s, e));
 	CHECK(!ParseSource("", s, e));
+
+	CHECK(ClipboardAddress(" https://github.com/idumych/PowerVM\n")
+		== "https://github.com/idumych/PowerVM");
+	CHECK(ClipboardAddress("https://codeberg.org/foo/bar/releases") == "https://codeberg.org/foo/bar/releases");
+	CHECK(ClipboardAddress("idumych/PowerVM").empty());		// could be anything
+	CHECK(ClipboardAddress("see https://github.com/a/b").empty());
+	CHECK(ClipboardAddress("https://github.com/a/b\nhttps://github.com/c/d").empty());
+	CHECK(ClipboardAddress("https://github.com/onlyowner").empty());
+	CHECK(ClipboardAddress("").empty());
 }
 
 
@@ -115,6 +125,85 @@ TestRun()
 }
 
 
+static Project
+P(const char* path, const char* description, std::vector<std::string> topics = {})
+{
+	Project p;
+	std::string e;
+	ParseSource(std::string("https://github.com/") + path, p.source, e);
+	p.description = description;
+	p.topics = topics;
+	return p;
+}
+
+
+static void
+TestSearch()
+{
+	CHECK(UrlEncode("a b/c+ü") == "a%20b%2Fc%2B%C3%BC");
+	std::vector<SearchRequest> r = SearchRequests("  paint ");
+	CHECK(r.size() == 4);
+	CHECK(r[0].url == "https://api.github.com/search/repositories?per_page=50&q="
+		"paint%20haiku%20in%3Aname%2Cdescription%2Ctopics");
+	CHECK(r[1].url.find("q=paint%20renku%20in") != std::string::npos);
+	CHECK(r[2].url.find("search=paint%20haiku") != std::string::npos);
+	CHECK(r[3].forge == "Codeberg" && r[3].url.find("&q=paint") != std::string::npos);
+	CHECK(SearchRequests("")[0].url.find("q=haiku%20in") != std::string::npos);
+	CHECK(SearchRequests("")[3].url.find("&q=haiku") != std::string::npos);
+
+	// made for Haiku or Renku (descriptions from real search results)
+	CHECK(ForHaikuOrRenku(P("HaikuArchives/BeShare", "Easy filesharing for Haiku")));
+	CHECK(ForHaikuOrRenku(P("idumych/PowerPaint", "A native Haiku port of JS Paint")));
+	CHECK(ForHaikuOrRenku(P("idumych/powersnitch", "Application firewall for Renku OS")));
+	CHECK(ForHaikuOrRenku(P("idumych/powerup", "Install and update Haiku/Renku apps")));
+	CHECK(ForHaikuOrRenku(P("idumych/powermix", "A 3D sound mixer for Haiku and Linux")));
+	CHECK(ForHaikuOrRenku(P("sikosis/sakura",
+		"Sakura is a native media player for the Haiku Operating System.")));
+	CHECK(ForHaikuOrRenku(P("parnikkapore/hk-SimplePlayer", "Playback via the Be/Haiku API")));
+	CHECK(ForHaikuOrRenku(P("RenkuOS/RenkuOSPorts", "RenkuOS package builds")));
+	CHECK(ForHaikuOrRenku(P("a/b", "", {"Haiku-OS"})));
+	CHECK(ForHaikuOrRenku(P("haiku/haiku", "The Haiku operating system.")));
+	// not: the other haikus and Renkus
+	CHECK(!ForHaikuOrRenku(P("SwissDataScienceCenter/renku", "Renku provides a platform")));
+	CHECK(!ForHaikuOrRenku(P("a/two-player-auctions", "JAX/Haiku implementation", {"haiku"})));
+	CHECK(!ForHaikuOrRenku(P("a/writer", "Prompts for haiku poems")));
+	CHECK(!ForHaikuOrRenku(P("a/video-vibes", "Vibe coded video player with Haiku 4.5")));
+	CHECK(!ForHaikuOrRenku(P("a/clone", "Haiku's Media Player in WinUI 3")));
+	CHECK(!ForHaikuOrRenku(P("DavidHDev/haiku", "A collection of React Hooks")));
+	CHECK(!ForHaikuOrRenku(P("HaikuTeam/core",
+		"Interactive UI animation engine for the Web. Core renderer for Haiku Animator.")));
+	CHECK(!ForHaikuOrRenku(P("a/haiku-readme", "Generate tech-themed haiku SVGs", {"haiku"})));
+	CHECK(ForHaikuOrRenku(P("HaikuArchives/BePDF", "BePDF is a PDF viewer.", {"haiku"})));
+	CHECK(ForHaikuOrRenku(P("a/Weather", "A weather app for Haiku", {"haiku"})));
+
+	std::vector<Project> found;
+	std::string e;
+	CHECK(ReadSearch(Source::GitHub, R"({"total_count": 3, "items": [
+		{"full_name": "a/low", "description": "for Haiku", "topics": [], "stargazers_count": 2},
+		{"full_name": "b/high", "description": "Renku OS app", "topics": ["x"], "stargazers_count": 40},
+		{"full_name": "../bad", "description": "for Haiku", "stargazers_count": 99}]})", found, e));
+	CHECK(found.size() == 2 && found[1].stars == 40 && found[1].topics[0] == "x");
+	CHECK(found[0].source.WebUrl() == "https://github.com/a/low");
+	std::vector<Project> list;
+	MergeProjects(list, found);
+	MergeProjects(list, found);
+	CHECK(list.size() == 2 && list[0].source.path == "b/high");
+	found.clear();
+	CHECK(ReadSearch(Source::GitLab, R"([{"path_with_namespace": "g/sub/p",
+		"description": "Barrier client for the Haiku operating system", "star_count": 5}])",
+		found, e));
+	CHECK(found.size() == 1 && found[0].source.kind == Source::GitLab
+		&& found[0].source.WebUrl() == "https://gitlab.com/g/sub/p");
+	found.clear();
+	CHECK(ReadSearch(Source::Forgejo, R"({"ok": true, "data": [{"full_name": "o/r",
+		"description": "", "stars_count": 1}]})", found, e));
+	CHECK(found.size() == 1 && found[0].source.WebUrl() == "https://codeberg.org/o/r");
+	CHECK(!ReadSearch(Source::GitHub, R"({"message": "API rate limit exceeded"})", found, e)
+		&& e == "API rate limit exceeded");
+	CHECK(!ReadSearch(Source::Forgejo, "Search and filtering is seeing a high influx", found, e));
+}
+
+
 int
 main()
 {
@@ -123,6 +212,7 @@ main()
 	TestAssets();
 	TestRelease();
 	TestRun();
+	TestSearch();
 	printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
 	return failures != 0;
 }

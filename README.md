@@ -7,9 +7,18 @@ Add a project's address, for example `https://github.com/idumych/PowerVM`. Power
 reads the project's latest release through the forge's API, picks the `.hpkg` asset
 for this computer's architecture (x86_64 or arm64) and installs it with
 `pkgman install -y`. It checks every project when it starts, sends a notification
-when newer releases are out, and updates one app (each row has its own Install or
-Update button, with a progress bar while it downloads) or all of them. The Add app
-window shows the latest release as you type the address.
+when newer releases are out, and updates the selected app (with a progress bar in its
+Status column while it downloads) or all of them. The list's columns (name, installed
+and latest version, status, forge, project) sort by a click on their title, and the
+sort, widths and order are remembered. The Add app window shows the latest release as
+you type the address. Open starts an installed app, like HaikuDepot's Open button;
+double-clicking a row does too, or shows the release page when there's nothing to open.
+
+Find apps (File ▸ Find apps…) searches GitHub, GitLab.com and Codeberg and shows only
+projects made for Haiku or Renku OS, judged by their topics, owner and description, so
+haiku poems, the JAX library and the Renku data science platform stay out. Pick one to
+see its latest release, then add it. GitHub allows ten searches a minute without an
+account, and each search uses two.
 
 ![PowerUp's main window: a test package with an update available, PowerUp itself with its icon, an app not installed yet, and a GitHub project without releases](docs/screenshots/haiku-main-window.png)
 

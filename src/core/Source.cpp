@@ -119,6 +119,25 @@ ParseSource(const std::string& address, Source& out, std::string& error)
 }
 
 
+std::string
+ClipboardAddress(const std::string& text)
+{
+	size_t start = text.find_first_not_of(" \t\r\n");
+	if (start == std::string::npos)
+		return "";
+	size_t end = text.find_last_not_of(" \t\r\n");
+	std::string a = text.substr(start, end - start + 1);
+	if (a.compare(0, 8, "https://") != 0 && a.compare(0, 7, "http://") != 0)
+		return "";
+	for (unsigned char c : a)
+		if (isspace(c) || c < 32)
+			return "";
+	Source source;
+	std::string error;
+	return ParseSource(a, source, error) ? a : "";
+}
+
+
 bool
 SafeFileName(const std::string& name)
 {

@@ -30,6 +30,11 @@ struct Source {
 // codeberg.org. Returns false and sets error otherwise.
 bool ParseSource(const std::string& address, Source& out, std::string& error);
 
+// The project address in text copied to the clipboard, trimmed, or "" when the text
+// isn't one: only a whole http(s) address on one line, so a copied sentence or a
+// name like "owner/repo" from elsewhere doesn't end up in the Add window.
+std::string ClipboardAddress(const std::string& text);
+
 struct Release {
 	std::string tag, page;			// tag name, release web page
 	std::string assetName, assetUrl;

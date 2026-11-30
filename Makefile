@@ -7,16 +7,20 @@ NAME     := PowerUp
 RDEF     := PowerUp.rdef
 CXX      ?= g++
 CXXFLAGS ?= -O2 -g
+# BColumnListView: in the private headers on R1/beta6, a static library
+PRIVATE  := /boot/system/develop/headers/private
 override CXXFLAGS += -std=c++17 -Wall -Wno-multichar -Isrc/core -Isrc/app
-CORE     := src/core/Json.cpp src/core/Run.cpp src/core/Source.cpp
+CORE     := src/core/Json.cpp src/core/Run.cpp src/core/Search.cpp src/core/Source.cpp
 SRCS     := $(CORE) src/app/App.cpp src/app/MainWindow.cpp
-LIBS     := -lbe -lpackage
+LIBS     := -lbe -lpackage -lcolumnlistview
 
 ifneq ($(HAIKU_CROSS),)
   # . <work>/env.sh from tools/haiku-arm64/make-sysroot.sh first
   override CXXFLAGS += $(HAIKU_CROSS_CFLAGS)
+  PRIVATE := $(HAIKU_ARM64_SYSROOT)/develop/headers/private
   override LDFLAGS  += $(HAIKU_CROSS_LDFLAGS)
 endif
+override CXXFLAGS += -I$(PRIVATE)/interface
 INSTALL_DIR := $(shell finddir B_USER_NONPACKAGED_DIRECTORY 2>/dev/null)/apps
 
 OBJS := $(patsubst %.cpp,obj/%.o,$(SRCS))
