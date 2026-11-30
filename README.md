@@ -65,9 +65,9 @@ On Haiku or Renku with `gcc` and the system headers (`haiku_devel`):
 
 | Platform | State |
 |---|---|
-| Haiku R1/beta6, x86_64 | 0.2.0 package tested in QEMU: add a project (with the release preview), install, update (fake Forgejo server); PowerUp read its own GitHub release |
-| Renku OS, x86_64 | Same package as Haiku; not tested on Renku yet |
-| Renku OS, arm64 | 0.2.0 package tested on the Renku arm64 nightly in emulated QEMU (fake Forgejo server); HTTPS fails there until the clock is set |
+| Haiku R1/beta6, x86_64 | 0.3.0 package tested in QEMU: the Power apps listed and checked on GitHub, add a project (with the release preview), install, update (fake Forgejo server), Find apps, Open |
+| Renku OS, x86_64 | Same package as Haiku; 0.2.0 ran on Power Renku 8 (it lists, installs and checks the Power apps), 0.3.0 not tested on Renku yet |
+| Renku OS, arm64 | 0.3.0 package tested on the Renku arm64 nightly in emulated QEMU: add, install, update (fake Forgejo server); HTTPS fails there until the clock is set |
 
 ## Licence
 
