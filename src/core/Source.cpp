@@ -165,10 +165,23 @@ SplitPackageFile(const std::string& file, std::string& package, std::string& ver
 }
 
 
-int
-PickAsset(const std::vector<std::string>& names, const std::string& arch)
+static std::string
+Simple(const std::string& name)
 {
-	int any = -1;
+	std::string out;
+	for (unsigned char c : name)
+		if (isalnum(c))
+			out += tolower(c);
+	return out;
+}
+
+
+int
+PickAsset(const std::vector<std::string>& names, const std::string& arch,
+	const std::string& project)
+{
+	const std::string wanted = Simple(project);
+	int forArch = -1, namedForArch = -1, any = -1, namedAny = -1;
 	for (size_t i = 0; i < names.size(); i++) {
 		const std::string& n = names[i];
 		std::string package, version;
@@ -177,18 +190,24 @@ PickAsset(const std::vector<std::string>& names, const std::string& arch)
 		if (EndsWith(package, "_devel") || EndsWith(package, "_debuginfo")
 			|| EndsWith(package, "_source"))
 			continue;
-		if (EndsWith(n, "-" + arch + ".hpkg"))
-			return i;
-		if (any < 0 && EndsWith(n, "-any.hpkg"))
-			any = i;
+		const bool named = !wanted.empty() && Simple(package) == wanted;
+		if (EndsWith(n, "-" + arch + ".hpkg")) {
+			if (forArch < 0) forArch = i;
+			if (named && namedForArch < 0) namedForArch = i;
+		} else if (EndsWith(n, "-any.hpkg")) {
+			if (any < 0) any = i;
+			if (named && namedAny < 0) namedAny = i;
+		}
 	}
-	return any;
+	if (namedForArch >= 0) return namedForArch;
+	if (forArch >= 0) return forArch;
+	return namedAny >= 0 ? namedAny : any;
 }
 
 
 bool
 ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
-	Release& out, std::string& error)
+	Release& out, std::string& error, const std::string& project)
 {
 	Json json;
 	if (!ParseJson(text, json) || json.type != Json::Object) {
@@ -221,7 +240,7 @@ ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
 		}
 	}
 
-	int i = PickAsset(names, arch);
+	int i = PickAsset(names, arch, project);
 	if (i < 0) {
 		error = "The latest release (" + r.tag + ") has no package for " + arch + ".";
 		return false;

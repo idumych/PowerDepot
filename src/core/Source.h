@@ -42,14 +42,17 @@ struct Release {
 	long long size = 0;				// bytes; 0 when the forge doesn't say (GitLab)
 };
 
-// Reads a forge's "latest release" JSON and picks the package for arch.
+// Reads a forge's "latest release" JSON and picks the package for arch (and,
+// among several, the one named like project).
 bool ReadRelease(Source::Kind kind, const std::string& json, const std::string& arch,
-	Release& out, std::string& error);
+	Release& out, std::string& error, const std::string& project = "");
 
 // Index of the .hpkg to install for arch among a release's file names, or -1.
-// Prefers NAME-…-ARCH.hpkg over NAME-…-any.hpkg and skips _devel, _debuginfo
-// and _source packages and names that aren't safe as a file name.
-int PickAsset(const std::vector<std::string>& names, const std::string& arch);
+// Prefers NAME-…-ARCH.hpkg over NAME-…-any.hpkg, and a package named like project
+// (case, '-' and '_' aside: "power-theme" is powertheme) over the others. Skips
+// _devel, _debuginfo and _source packages and names that aren't safe as a file name.
+int PickAsset(const std::vector<std::string>& names, const std::string& arch,
+	const std::string& project = "");
 
 // Only letters, digits and ._+~- with no leading dot: safe to use as a file name
 // and to pass to pkgman, since asset names come from the network.

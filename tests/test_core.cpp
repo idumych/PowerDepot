@@ -6,7 +6,9 @@
 #include "Source.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); failures++; } } while (0)
@@ -86,6 +88,16 @@ TestAssets()
 	CHECK(PickAsset(names, "riscv64") == 2);
 	CHECK(PickAsset({"app-1.0-1-x86_64.deb", "x.AppImage"}, "x86_64") == -1);
 	CHECK(PickAsset({"a b-1.0-1-x86_64.hpkg"}, "x86_64") == -1);
+	// several packages: the one named like the project, else the first
+	std::vector<std::string> two = { "libfoo-1.0-1-x86_64.hpkg", "foo-2.0-1-x86_64.hpkg" };
+	CHECK(PickAsset(two, "x86_64", "foo") == 1);
+	CHECK(PickAsset(two, "x86_64", "Foo") == 1);
+	CHECK(PickAsset(two, "x86_64") == 0);
+	CHECK(PickAsset(two, "x86_64", "bar") == 0);
+	CHECK(PickAsset({"powertheme_extras-1-1-x86_64.hpkg", "powertheme-1.3.3-1-x86_64.hpkg"},
+		"x86_64", "power-theme") == 1);
+	// a package for the architecture still beats a matching -any one
+	CHECK(PickAsset({"foo-1-1-any.hpkg", "libfoo-1-1-x86_64.hpkg"}, "x86_64", "foo") == 1);
 }
 
 
@@ -124,6 +136,32 @@ TestRun()
 	CHECK(out == "hi\nerr\n");
 	CHECK(Run({"no-such-program-powerup"}, out) == -1);
 	CHECK(Run({"echo", "a 'b' $HOME"}, out) == 0 && out == "a 'b' $HOME\n");
+
+	// A program started while another Run() is under way doesn't inherit its
+	// pipe (close-on-exec), or that Run() could wait for it to end too. Counted
+	// through /proc, so on Linux hosts only.
+	std::string before, during, slow;
+	if (Run({"sh", "-c", "ls /proc/self/fd"}, before) == 0) {
+		std::thread sleeper([&] { Run({"sleep", "1"}, slow); });
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));
+		Run({"sh", "-c", "ls /proc/self/fd"}, during);
+		sleeper.join();
+		CHECK(during == before);
+	}
+
+	std::string body = "{\"a\": 1}\n200";
+	CHECK(TakeHttpCode(body) == 200 && body == "{\"a\": 1}");
+	body = "404";
+	CHECK(TakeHttpCode(body) == 404 && body.empty());
+	body = "no code here";
+	CHECK(TakeHttpCode(body) == 0 && body == "no code here");
+
+	CHECK(PkgmanReason("Validating checksum for Haiku...done.\nEncountered problems:\n"
+		"problem 1: nothing provides haiku>=r1~beta6_hrev60072_1284 needed by powerdesk-0.1.0-1\n"
+		"  solution 1:\n    - do not install \"pkg:powerdesk-0.1.0-1-x86_64\"\n")
+		== "nothing provides haiku>=r1~beta6_hrev60072_1284 needed by powerdesk-0.1.0-1");
+	CHECK(PkgmanReason("first\nthe last line\n\n") == "the last line");
+	CHECK(PkgmanReason("").empty());
 }
 
 

@@ -42,7 +42,7 @@ $(NAME): $(OBJS) $(RDEF)
 
 test:
 	@mkdir -p obj
-	$(CXX) -std=c++17 -Wall -Isrc/core $(CORE) tests/test_core.cpp -o obj/test_core
+	$(CXX) -std=c++17 -Wall -pthread -Isrc/core $(CORE) tests/test_core.cpp -o obj/test_core
 	./obj/test_core
 
 hpkg:

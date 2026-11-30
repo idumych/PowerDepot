@@ -39,6 +39,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -1151,6 +1152,39 @@ private:
 
 static std::mutex sInstallLock;		// one pkgman at a time
 
+static std::string
+Host(const std::string& url)
+{
+	size_t start = url.find("://");
+	start = start == std::string::npos ? 0 : start + 3;
+	return url.substr(start, url.find('/', start) - start);
+}
+
+
+/*!	GETs url with curl into body. Returns the HTTP status, or 0 with error set
+	when curl couldn't run or reach the server. GitHub's limit for checks without
+	a token (60 an hour) is told apart from other refusals.
+*/
+static int
+Fetch(const std::string& url, const char* seconds, std::string& body, std::string& error)
+{
+	int status = Run({"curl", "-sSL", "--max-time", seconds, "-A", "PowerUp",
+		"-H", "Accept: application/json", "-w", "\n%{http_code}", url}, body);
+	if (status == -1) {
+		error = "curl is missing (pkgman install curl).";
+		return 0;
+	}
+	if (status != 0) {
+		error = "Could not reach " + Host(url) + ".";
+		return 0;
+	}
+	int code = TakeHttpCode(body);
+	if ((code == 403 || code == 429) && Host(url) == "api.github.com")
+		error = "GitHub's limit of 60 checks an hour is used up; try again later.";
+	return code;
+}
+
+
 static void
 CheckThread(BMessenger target, std::string address, Source source)
 {
@@ -1158,16 +1192,15 @@ CheckThread(BMessenger target, std::string address, Source source)
 	reply.AddString("address", address.c_str());
 	std::string output, error;
 	Release release;
-	int status = Run({"curl", "-fsSL", "--max-time", "60", "-A", "PowerUp",
-		"-H", "Accept: application/json", source.ApiUrl()}, output);
-	if (status == -1)
-		error = "curl is missing (pkgman install curl).";
-	else if (status == 22)
-		error = "No releases found, or the server refused (try again later).";
-	else if (status != 0)
-		error = "Could not reach " + source.base.substr(source.base.find("://") + 3) + ".";
-	else
-		ReadRelease(source.kind, output, POWERUP_ARCH, release, error);
+	int code = Fetch(source.ApiUrl(), "60", output, error);
+	if (error.empty()) {
+		if (code == 404)
+			error = "No releases found.";
+		else if (code != 200)
+			error = "The server refused (try again later).";
+		else
+			ReadRelease(source.kind, output, POWERUP_ARCH, release, error, source.Name());
+	}
 	if (error.empty()) {
 		reply.AddString("tag", release.tag.c_str());
 		reply.AddString("page", release.page.c_str());
@@ -1188,16 +1221,13 @@ SearchThread(BMessenger target, int32 generation, SearchRequest request)
 	reply.AddString("forge", request.forge.c_str());
 	std::string output, error;
 	std::vector<Project> projects;
-	int status = Run({"curl", "-fsSL", "--max-time", "30", "-A", "PowerUp",
-		"-H", "Accept: application/json", request.url}, output);
-	if (status == -1)
-		error = "curl is missing (pkgman install curl).";
-	else if (status == 22)
-		error = "Refused the search (try again in a minute).";
-	else if (status != 0)
-		error = "Couldn't be reached.";
-	else
-		ReadSearch(request.kind, output, projects, error);
+	int code = Fetch(request.url, "30", output, error);
+	if (error.empty()) {
+		if (code != 200)
+			error = "Refused the search (try again in a minute).";
+		else
+			ReadSearch(request.kind, output, projects, error);
+	}
 	if (!error.empty())
 		reply.AddString("error", error.c_str());
 	for (const Project& p : projects) {
@@ -1256,13 +1286,8 @@ InstallThread(BMessenger target, std::string address, Release release)
 		installing.AddInt64("bytes", -1);
 		target.SendMessage(&installing);
 		output.clear();
-		if (Run({"pkgman", "install", "-y", file}, output) != 0) {
-			// pkgman's last line says why
-			while (!output.empty() && output.back() == '\n') output.pop_back();
-			size_t nl = output.rfind('\n');
-			std::string why = nl == std::string::npos ? output : output.substr(nl + 1);
-			reply.AddString("error", ("Installing failed: " + why).c_str());
-		}
+		if (Run({"pkgman", "install", "-y", file}, output) != 0)
+			reply.AddString("error", ("Installing failed: " + PkgmanReason(output)).c_str());
 	}
 	unlink(file.c_str());
 	target.SendMessage(&reply);
@@ -1612,9 +1637,12 @@ MainWindow::SaveSettings()
 	BMessage columns;
 	fList->SaveState(&columns);
 	settings.AddMessage("columns", &columns);
-	BFile file(SettingsPath().Path(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
-	if (file.InitCheck() == B_OK)
-		settings.Flatten(&file);
+	// written beside it and moved over it, so a crash can't leave it empty
+	BString temp(SettingsPath().Path());
+	temp << ".new";
+	BFile file(temp.String(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
+	if (file.InitCheck() == B_OK && settings.Flatten(&file) == B_OK && file.Sync() == B_OK)
+		rename(temp.String(), SettingsPath().Path());
 }
 
 
@@ -1738,6 +1766,8 @@ MainWindow::MessageReceived(BMessage* message)
 				item->fError = message->GetString("error", "");
 				if (item->fError.empty())
 					ReadReleaseMessage(message, item->fRelease);
+				else
+					item->fRelease = Release();	// nothing to install from an old check
 				fLastCheck = time(nullptr);
 				Refresh();
 				if (item->fInstallAfterCheck) {
