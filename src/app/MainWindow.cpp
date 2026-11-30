@@ -39,6 +39,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -242,6 +243,18 @@ ForgeName(const Source& source)
 }
 
 
+// color, darkened or lightened until it stands out from background: Haiku's own
+// green and red are too light to read on a light list, a theme's may already be dark
+static rgb_color
+Readable(rgb_color color, rgb_color background)
+{
+	bool light = background.Brightness() > 127;
+	for (int i = 0; i < 8 && abs(color.Brightness() - background.Brightness()) < 110; i++)
+		color = tint_color(color, light ? B_DARKEN_1_TINT : B_LIGHTEN_1_TINT);
+	return color;
+}
+
+
 // ── One tracked app ──
 
 class AppItem {
@@ -367,10 +380,8 @@ public:
 		rgb_color background = ui_color(B_LIST_BACKGROUND_COLOR);
 		rgb_color text = ui_color(B_LIST_ITEM_TEXT_COLOR);
 		rgb_color dim = tint_color(text, B_LIGHTEN_1_TINT);
-		// the system's green and red are too light to read on a light list
-		float darken = background.Brightness() > 127 ? B_DARKEN_3_TINT : B_NO_TINT;
-		rgb_color good = tint_color(ui_color(B_SUCCESS_COLOR), darken);
-		rgb_color bad = tint_color(ui_color(B_FAILURE_COLOR), darken);
+		rgb_color good = Readable(ui_color(B_SUCCESS_COLOR), background);
+		rgb_color bad = Readable(ui_color(B_FAILURE_COLOR), background);
 		owner->SetLowColor(background);
 		owner->FillRect(frame, B_SOLID_LOW);
 
@@ -509,13 +520,14 @@ Em(float n)
 }
 
 
-// A column list whose last column takes the width left over, so no empty heading
-// shows after it. (The empty strip on the left stays: BColumnListView keeps a fixed
-// margin there for nested rows' triangles, whatever SetLatchWidth() says.)
+// A column list whose last column ends at the list's right edge, so no empty heading
+// shows after it, and so needs no horizontal scroll bar. (The empty strip on the
+// left stays: BColumnListView keeps a fixed margin there for nested rows' triangles,
+// whatever SetLatchWidth() says.)
 class ColumnList : public BColumnListView {
 public:
 	ColumnList(const char* name)
-		: BColumnListView(name, B_NAVIGABLE, B_FANCY_BORDER, true)
+		: BColumnListView(name, B_NAVIGABLE, B_FANCY_BORDER, false)
 	{
 		SetSelectionMode(B_SINGLE_SELECTION_LIST);
 	}
@@ -523,20 +535,22 @@ public:
 	void FrameResized(float width, float height) override
 	{
 		BColumnListView::FrameResized(width, height);
+		// as BColumnListView lays the titles out: the left margin, then each column
+		// and a 1 pixel line
 		BColumn* last = nullptr;
-		float used = 0;
+		float left = LatchWidth();
 		for (int32 i = 0; i < CountColumns(); i++) {
 			BColumn* column = ColumnAt(i);
 			if (!column->IsVisible())
 				continue;
 			if (last != nullptr)
-				used += last->Width();
+				left += last->Width() + 1;
 			last = column;
 		}
 		if (last == nullptr)
 			return;
 		last->SetWidth(std::max(last->MinWidth(),
-			floorf(ScrollView()->Bounds().Width() - used)));
+			floorf(ScrollView()->Bounds().Width() - left)));
 		for (int32 i = 0; i < CountChildren(); i++)
 			ChildAt(i)->Invalidate();
 	}
@@ -589,12 +603,10 @@ public:
 			rect.left = bar.right + 2;
 		}
 		rgb_color high = parent->HighColor();
-		// the system's green and red are too light to read on a light list
-		float darken = parent->LowColor().Brightness() > 127 ? B_DARKEN_3_TINT : B_NO_TINT;
 		if (status->fKind == AppItem::UpdateStatus)
-			parent->SetHighColor(tint_color(ui_color(B_SUCCESS_COLOR), darken));
+			parent->SetHighColor(Readable(ui_color(B_SUCCESS_COLOR), parent->LowColor()));
 		else if (status->fKind == AppItem::ErrorStatus)
-			parent->SetHighColor(tint_color(ui_color(B_FAILURE_COLOR), darken));
+			parent->SetHighColor(Readable(ui_color(B_FAILURE_COLOR), parent->LowColor()));
 		BStringColumn::DrawField(field, rect, parent);
 		parent->SetHighColor(high);
 	}

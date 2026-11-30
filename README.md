@@ -25,11 +25,13 @@ haiku poems, the JAX library and the Renku data science platform stay out. Pick 
 see its latest release, then add it. GitHub allows ten searches a minute without an
 account, and each search uses two.
 
-![PowerUp's main window: a test package with an update available, PowerUp itself with its icon, an app not installed yet, and a GitHub project without releases](docs/screenshots/haiku-main-window.png)
+![PowerUp's main window: the Power apps sorted by name, PowerSnitch up to date and Power Theme with an update available](docs/screenshots/renku-main-window.png)
 
-![The Add app window, previewing PowerUp's own latest release](docs/screenshots/haiku-add-app.png)
+![The Add app window with an address taken from the clipboard, previewing PowerMix's latest release](docs/screenshots/renku-add-app.png)
 
-*Screenshots from Haiku R1/beta6. "hello" is the test package from `tests/fixture`.*
+![Find apps: a search for "paint" showing only paint programs made for Haiku, with PowerPaint's latest release previewed](docs/screenshots/renku-find-apps.png)
+
+*Screenshots from Renku OS with Power Theme's Renku Light theme.*
 
 ## Sources
 
