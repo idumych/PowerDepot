@@ -385,7 +385,15 @@ MainWindow::LoadSettings()
 {
 	BMessage settings;
 	BFile file(SettingsPath().Path(), B_READ_ONLY);
-	bool found = file.InitCheck() == B_OK && settings.Unflatten(&file) == B_OK;
+	bool exists = file.InitCheck() == B_OK;
+	bool found = exists && settings.Unflatten(&file) == B_OK;
+	if (exists && !found) {
+		// damaged: kept aside as "PowerDepot.bad" rather than saved over below
+		settings.MakeEmpty();
+		BString bad(SettingsPath().Path());
+		bad << ".bad";
+		rename(SettingsPath().Path(), bad.String());
+	}
 	if (!found) {
 		// Power Depot replaces PowerUp: its apps, at the first launch
 		BMessage old;
