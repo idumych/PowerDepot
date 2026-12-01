@@ -68,6 +68,12 @@ requires		{
 	haiku >= r1~beta6$REQ
 }
 EOF
+# an app this one takes over: pkgman removes it when this is installed
+if [ -n "${HPKG_REPLACES:-}" ]; then
+	echo "replaces		{" >> "$PKG/.PackageInfo"
+	for r in $HPKG_REPLACES; do printf '\t%s\n' "$r" >> "$PKG/.PackageInfo"; done
+	echo "}" >> "$PKG/.PackageInfo"
+fi
 
 # 4. Package. The licence must be one Haiku knows or one shipped in the
 #    package; `package create` says which when it isn't.

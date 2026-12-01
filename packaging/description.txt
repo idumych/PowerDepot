@@ -1,3 +1,3 @@
-PowerUp installs and updates apps straight from their developers' releases. Add a project's address on GitHub, GitLab, Codeberg or another Forgejo or Gitea server, and PowerUp reads its latest release, picks the .hpkg package for this computer's architecture and installs it with pkgman.
+Power Depot finds, installs and updates apps on Haiku and Renku OS. It shows every package in the system's repositories in one list, with the icons, screenshots, ratings and categories HaikuDepotServer has for them, and searches and filters it as you type: featured apps, all apps, every package, what's installed or what can be updated.
 
-It checks for newer releases when it starts, sends a notification when updates are available, and updates one app or all of them with a click.
+It also installs apps straight from their developers' releases on GitHub, GitLab, Codeberg or another Forgejo or Gitea server, as PowerUp did, and replaces PowerUp: its list of apps is taken over on the first start. Installing, updating and uninstalling go through pkgman.
