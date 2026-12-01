@@ -528,6 +528,18 @@ MainWindow::ForgeEntries() const
 		auto installed = fInstalled.find(entry.name);
 		if (installed != fInstalled.end())
 			entry.installed = installed->second.version.ToString().String();
+		if (!entry.hdsKnown && !entry.installed.empty()) {
+			// the installed package's own texts, rather than "owner/project on GitHub"
+			for (const PackageRecord& record : fInstalledRecords) {
+				if (record.name != entry.name)
+					continue;
+				if (!record.summary.empty())
+					entry.summary = record.summary;
+				if (entry.description.empty())
+					entry.description = record.description;
+				break;
+			}
+		}
 		entries.push_back(entry);
 	}
 	return entries;
