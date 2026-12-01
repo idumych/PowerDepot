@@ -1,0 +1,460 @@
+// Copyright 2026, Ian Dumych, idumych@gmail.com.
+// SPDX-License-Identifier: MIT
+
+#include "ForgeMediaWork.h"
+
+#include <File.h>
+#include <Message.h>
+#include <Resources.h>
+#include <package/hpkg/DataReader.h>
+#include <package/hpkg/NoErrorOutput.h>
+#include <package/hpkg/PackageContentHandler.h>
+#include <package/hpkg/PackageEntry.h>
+#include <package/hpkg/PackageEntryAttribute.h>
+#include <package/hpkg/PackageReader.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <dirent.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "Common.h"
+#include "ForgeMedia.h"
+#include "Packages.h"
+#include "Run.h"
+
+using namespace BPackageKit;
+
+static const long long kMaxPackageSize = 32 * 1024 * 1024;
+static const size_t kMaxIconSize = 256 * 1024;
+
+static std::mutex sLock;
+static std::map<std::string, std::vector<std::string>> sScreenshots;	// by address
+static std::set<std::string> sReadmeTried;		// addresses asked for this session
+static std::set<std::string> sPackagesBusy;		// asset names being downloaded or read
+
+// the package reads under way, and whether the app is quitting
+static std::condition_variable sReadersDone;
+static int sReaders = 0;
+static std::atomic<bool> sStopping{false};
+
+
+static std::string
+Directory()
+{
+	std::string dir = std::string(CacheDirectory().Path()) + "/forge";
+	mkdir(dir.c_str(), 0755);
+	return dir;
+}
+
+
+static bool
+ReadFile(const std::string& path, std::string& out)
+{
+	std::ifstream in(path, std::ios::binary);
+	if (!in)
+		return false;
+	std::ostringstream buffer;
+	buffer << in.rdbuf();
+	out = buffer.str();
+	return true;
+}
+
+
+// Through path.tmp, so a failure keeps the old file.
+static bool
+WriteFile(const std::string& path, const std::string& data)
+{
+	std::string temp = path + ".tmp";
+	{
+		std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+		if (!out || !out.write(data.data(), data.size()))
+			return false;
+	}
+	if (rename(temp.c_str(), path.c_str()) != 0) {
+		unlink(temp.c_str());
+		return false;
+	}
+	return true;
+}
+
+
+static bool
+Fresh(const std::string& path)
+{
+	struct stat st;
+	return stat(path.c_str(), &st) == 0 && st.st_mtime > time(nullptr) - 24 * 60 * 60;
+}
+
+
+static long long
+FileSize(const std::string& path)
+{
+	struct stat st;
+	return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) ? st.st_size : -1;
+}
+
+
+// curl's command line, as Work.cpp's: no globbing, and an https address only goes
+// to https addresses, redirects included.
+static std::vector<std::string>
+CurlFor(const std::string& url, std::vector<std::string> options)
+{
+	std::vector<std::string> argv = { "curl", "-g" };
+	argv.insert(argv.end(), options.begin(), options.end());
+	if (url.compare(0, 8, "https://") == 0)
+		argv.insert(argv.end(), { "--proto", "=https", "--proto-redir", "=https" });
+	argv.push_back(url);
+	return argv;
+}
+
+
+// Deletes the files in dir that start with prefix and end with suffix, but keep.
+static void
+DeleteOthers(const std::string& dir, const std::string& prefix, const std::string& suffix,
+	const std::string& keep)
+{
+	DIR* d = opendir(dir.c_str());
+	if (d == nullptr)
+		return;
+	while (dirent* e = readdir(d)) {
+		std::string name = e->d_name;
+		if (name != keep && name.size() > prefix.size() + suffix.size()
+			&& name.compare(0, prefix.size(), prefix) == 0
+			&& name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
+			unlink((dir + "/" + name).c_str());
+	}
+	closedir(d);
+}
+
+
+// ── Screenshots ──
+
+static void
+SetScreenshots(BMessenger& target, const std::string& address,
+	const std::vector<std::string>& urls)
+{
+	{
+		std::lock_guard<std::mutex> lock(sLock);
+		auto known = sScreenshots.find(address);
+		if (known != sScreenshots.end() && known->second == urls)
+			return;
+		sScreenshots[address] = urls;
+	}
+	BMessage message(MSG_FORGE_MEDIA);
+	message.AddString("address", address.c_str());
+	target.SendMessage(&message);
+}
+
+
+static void
+UpdateScreenshots(BMessenger& target, const std::string& address, const Source& source,
+	bool online)
+{
+	std::string file = Directory() + "/" + ForgeCacheName(address) + ".screenshots";
+	std::string text;
+	if (ReadFile(file, text))
+		SetScreenshots(target, address, ReadUrlList(text));
+	if (!online || Fresh(file))
+		return;
+	{
+		// once a session at most, also when it failed: GitHub allows 60 requests
+		// an hour without a token, shared with the release checks
+		std::lock_guard<std::mutex> lock(sLock);
+		if (!sReadmeTried.insert(address).second)
+			return;
+	}
+	std::vector<std::string> options = { "-sSL", "--max-time", "30",
+		"--max-filesize", "1000000", "-w", "\n%{http_code}" };
+	if (source.kind == Source::GitHub)
+		options.insert(options.end(), { "-H", "Accept: application/vnd.github.raw" });
+	std::string readme;
+	if (Run(CurlFor(ReadmeUrl(source), options), readme) != 0)
+		return;
+	int code = TakeHttpCode(readme);
+	if (code == 404)
+		readme.clear();		// no README: no screenshots, asked again tomorrow
+	else if (code != 200)
+		return;				// refused (GitHub's limit): asked again next time
+	std::vector<std::string> urls = ReadmeImages(readme, source,
+		source.base.compare(0, 7, "http://") == 0);
+	WriteFile(file, WriteUrlList(urls));
+	SetScreenshots(target, address, urls);
+}
+
+
+std::vector<HdsScreenshot>
+ForgeScreenshots(const std::string& address)
+{
+	std::vector<HdsScreenshot> screenshots;
+	std::lock_guard<std::mutex> lock(sLock);
+	auto known = sScreenshots.find(address);
+	if (known != sScreenshots.end()) {
+		for (const std::string& url : known->second) {
+			HdsScreenshot shot;
+			shot.code = url;
+			screenshots.push_back(shot);
+		}
+	}
+	return screenshots;
+}
+
+
+// ── The icon ──
+
+static bool
+ReadData(BHPKG::BPackageReader& reader, BHPKG::BPackageData& data, size_t max,
+	std::string& out)
+{
+	if (data.Size() > max)
+		return false;
+	if (data.IsEncodedInline()) {
+		out.assign((const char*)data.InlineData(), data.Size());
+		return true;
+	}
+	out.resize(data.Size());
+	if (reader.HeapReader() == nullptr
+		|| reader.HeapReader()->ReadData(data.Offset(), &out[0], data.Size()) != B_OK) {
+		out.clear();
+		return false;
+	}
+	return true;
+}
+
+
+static bool
+IsHvif(const std::string& data)
+{
+	return data.size() > 4 && data.compare(0, 4, "ncif") == 0;
+}
+
+
+static std::string
+EntryPath(const BHPKG::BPackageEntry* entry)
+{
+	std::string path = entry->Name();
+	for (const BHPKG::BPackageEntry* p = entry->Parent(); p != nullptr; p = p->Parent())
+		path = std::string(p->Name()) + "/" + path;
+	return path;
+}
+
+
+// The app's icon: a file's BEOS:ICON attribute, preferring one in apps/; and the
+// first file right in apps/, whose resources hold the icon when no file has the
+// attribute (a package made where files have no attributes).
+class IconScanner : public BHPKG::BPackageContentHandler {
+public:
+	IconScanner(BHPKG::BPackageReader& reader) : fReader(reader) {}
+
+	BHPKG::BPackageReader& fReader;
+	std::string fIcon, fIconPath;
+	std::string fApp;
+	BHPKG::BPackageData fAppData;
+
+	status_t HandleEntry(BHPKG::BPackageEntry* entry) override
+	{
+		if (fApp.empty() && S_ISREG(entry->Mode())) {
+			std::string path = EntryPath(entry);
+			if (path.compare(0, 5, "apps/") == 0 && path.find('/', 5) == std::string::npos) {
+				fApp = path;
+				fAppData = entry->Data();
+			}
+		}
+		return B_OK;
+	}
+	status_t HandleEntryDone(BHPKG::BPackageEntry*) override { return B_OK; }
+	status_t HandlePackageAttribute(const BHPKG::BPackageInfoAttributeValue&) override
+	{
+		return B_OK;
+	}
+	void HandleErrorOccurred() override {}
+
+	status_t HandleEntryAttribute(BHPKG::BPackageEntry* entry,
+		BHPKG::BPackageEntryAttribute* attribute) override
+	{
+		if (!S_ISREG(entry->Mode()) || strcmp(attribute->Name(), "BEOS:ICON") != 0)
+			return B_OK;
+		std::string path = EntryPath(entry);
+		bool app = path.compare(0, 5, "apps/") == 0;
+		if (!fIcon.empty() && (!app || fIconPath.compare(0, 5, "apps/") == 0))
+			return B_OK;
+		std::string data;
+		if (ReadData(fReader, attribute->Data(), kMaxIconSize, data) && IsHvif(data)) {
+			fIcon = data;
+			fIconPath = path;
+		}
+		return B_OK;
+	}
+};
+
+
+// The HVIF icon of the app in the package at path, "" when it has none.
+static std::string
+ReadPackageIcon(const std::string& path, const std::string& dir)
+{
+	BHPKG::BNoErrorOutput quiet;
+	BHPKG::BPackageReader reader(&quiet);
+	IconScanner scanner(reader);
+	if (reader.Init(path.c_str()) != B_OK || reader.ParseContent(&scanner) != B_OK)
+		return "";
+	if (!scanner.fIcon.empty() || scanner.fApp.empty()
+		|| scanner.fAppData.IsEncodedInline()
+		|| scanner.fAppData.Size() > (uint64)kMaxPackageSize
+		|| reader.HeapReader() == nullptr)
+		return scanner.fIcon;
+
+	// the app's resources: the file copied out, then read with BResources
+	std::string temp = dir + "/app.tmp", icon;
+	{
+		BFile file(temp.c_str(), B_READ_WRITE | B_CREATE_FILE | B_ERASE_FILE);
+		if (file.InitCheck() == B_OK
+			&& reader.HeapReader()->ReadDataToOutput(scanner.fAppData.Offset(),
+				scanner.fAppData.Size(), &file) == B_OK) {
+			BResources resources;
+			size_t size = 0;
+			const void* data = nullptr;
+			if (resources.SetTo(&file) == B_OK)
+				data = resources.LoadResource('VICN', "BEOS:ICON", &size);
+			if (data != nullptr && size <= kMaxIconSize)
+				icon.assign((const char*)data, size);
+		}
+	}
+	unlink(temp.c_str());
+	return IsHvif(icon) ? icon : "";
+}
+
+
+static void
+SendIcon(BMessenger& target, const std::string& address, const std::string& hvif)
+{
+	if (hvif.empty())
+		return;
+	BMessage message(MSG_ENTRY_ICON);
+	message.AddString("key", address.c_str());
+	message.AddData("hvif", B_RAW_TYPE, hvif.data(), hvif.size());
+	target.SendMessage(&message);
+}
+
+
+static bool
+InstalledVersion(const Release& release)
+{
+	// read at most once a minute: it reads every installed package's info
+	static std::mutex sInstalledLock;
+	static std::map<std::string, Installed> sInstalled;
+	static time_t sRead = 0;
+	std::lock_guard<std::mutex> lock(sInstalledLock);
+	if (time(nullptr) - sRead > 60) {
+		sInstalled = InstalledPackages();
+		sRead = time(nullptr);
+	}
+	auto installed = sInstalled.find(release.package);
+	return installed != sInstalled.end()
+		&& release.version == installed->second.version.ToString().String();
+}
+
+
+// Sends the release's cached icon; else, when online, reads it from the release's
+// package. True when the cache had it.
+static bool
+UpdateIcon(BMessenger& target, const std::string& address, const Release& release,
+	bool online)
+{
+	if (release.assetName.empty() || !SafeFileName(release.assetName)
+		|| release.package.empty())
+		return false;
+	std::string dir = Directory();
+	std::string name = ForgeCacheName(address);
+	// '@' is in neither name: one project's files can't look like another's
+	std::string iconName = name + "@" + release.assetName + "@"
+		+ std::to_string(release.size) + ".hvif";
+	std::string iconFile = dir + "/" + iconName;
+	std::string hvif;
+	if (ReadFile(iconFile, hvif)) {
+		SendIcon(target, address, hvif);	// empty: the package has no icon
+		return true;
+	}
+	if (!online || release.size > kMaxPackageSize || sStopping)
+		return false;
+	if (InstalledVersion(release))
+		return false;		// the installed package's icon shows
+	{
+		std::lock_guard<std::mutex> lock(sLock);
+		if (sStopping || !sPackagesBusy.insert(release.assetName).second)
+			return false;
+		sReaders++;
+	}
+
+	std::string package = dir + "/" + release.assetName;
+	bool have = release.size > 0 && FileSize(package) == release.size;
+	if (!have) {
+		std::string temp = package + ".tmp", output;
+		int status = Run(CurlFor(release.assetUrl, { "-fsSL", "--max-time", "300",
+			"--max-filesize", std::to_string(kMaxPackageSize), "-o", temp }), output);
+		long long size = FileSize(temp);
+		have = status == 0 && size > 0 && (release.size == 0 || size == release.size)
+			&& rename(temp.c_str(), package.c_str()) == 0;
+		if (!have)
+			unlink(temp.c_str());
+	}
+	if (have && !sStopping) {
+		hvif = ReadPackageIcon(package, dir);
+		// kept for an install (TakeForgePackage) when its size can be checked
+		if (release.size == 0)
+			unlink(package.c_str());
+		if (WriteFile(iconFile, hvif)) {
+			DeleteOthers(dir, name + "@", ".hvif", iconName);
+			DeleteOthers(dir, release.package + "-", ".hpkg", release.assetName);
+		}
+		SendIcon(target, address, hvif);
+	}
+
+	std::lock_guard<std::mutex> lock(sLock);
+	sPackagesBusy.erase(release.assetName);
+	sReaders--;
+	sReadersDone.notify_all();
+	return false;
+}
+
+
+void
+ForgeMediaThread(BMessenger target, std::string address, Source source, Release release,
+	bool online)
+{
+	bool cached = UpdateIcon(target, address, release, false);
+	UpdateScreenshots(target, address, source, online);
+	if (online && !cached)
+		UpdateIcon(target, address, release, true);
+}
+
+
+bool
+TakeForgePackage(const Release& release, const std::string& file)
+{
+	if (release.size <= 0 || !SafeFileName(release.assetName))
+		return false;
+	std::lock_guard<std::mutex> lock(sLock);
+	if (sPackagesBusy.count(release.assetName) != 0)
+		return false;
+	std::string package = Directory() + "/" + release.assetName;
+	return FileSize(package) == release.size && rename(package.c_str(), file.c_str()) == 0;
+}
+
+
+void
+StopForgeMedia()
+{
+	std::unique_lock<std::mutex> lock(sLock);
+	sStopping = true;
+	sReadersDone.wait_for(lock, std::chrono::seconds(10), [] { return sReaders == 0; });
+}
