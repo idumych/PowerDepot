@@ -1,0 +1,266 @@
+#include "Catalog.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <sstream>
+
+
+static std::string
+Lower(std::string s)
+{
+	for (char& c : s)
+		c = tolower((unsigned char)c);
+	return s;
+}
+
+
+static bool
+EndsWith(const std::string& s, const std::string& end)
+{
+	return s.size() >= end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0;
+}
+
+
+// Digits as numbers, the rest as text, case aside: like BPrivate::NaturalCompare().
+static int
+NaturalCompare(const std::string& a, const std::string& b)
+{
+	size_t i = 0, j = 0;
+	while (i < a.size() && j < b.size()) {
+		if (isdigit((unsigned char)a[i]) && isdigit((unsigned char)b[j])) {
+			while (i < a.size() && a[i] == '0') i++;
+			while (j < b.size() && b[j] == '0') j++;
+			size_t si = i, sj = j;
+			while (i < a.size() && isdigit((unsigned char)a[i])) i++;
+			while (j < b.size() && isdigit((unsigned char)b[j])) j++;
+			if (i - si != j - sj)
+				return i - si < j - sj ? -1 : 1;
+			int diff = a.compare(si, i - si, b, sj, j - sj);
+			if (diff != 0)
+				return diff;
+			continue;
+		}
+		int ca = tolower((unsigned char)a[i++]), cb = tolower((unsigned char)b[j++]);
+		if (ca != cb)
+			return ca - cb;
+	}
+	return (i < a.size()) - (j < b.size());
+}
+
+
+struct Version {
+	std::string major, minor, micro, preRelease;
+	int revision = 0;
+};
+
+
+// "major[.minor[.micro]][~preRelease][-revision]"; micro keeps any further dots.
+static Version
+SplitVersion(std::string s)
+{
+	Version v;
+	size_t dash = s.rfind('-');
+	if (dash != std::string::npos) {
+		v.revision = atoi(s.c_str() + dash + 1);
+		s.erase(dash);
+	}
+	size_t tilde = s.find('~');
+	if (tilde != std::string::npos) {
+		v.preRelease = s.substr(tilde + 1);
+		s.erase(tilde);
+	}
+	size_t dot = s.find('.');
+	v.major = s.substr(0, dot);
+	if (dot != std::string::npos) {
+		size_t dot2 = s.find('.', dot + 1);
+		v.minor = s.substr(dot + 1, dot2 == std::string::npos ? std::string::npos : dot2 - dot - 1);
+		if (dot2 != std::string::npos)
+			v.micro = s.substr(dot2 + 1);
+	}
+	return v;
+}
+
+
+int
+CompareVersions(const std::string& a, const std::string& b)
+{
+	Version va = SplitVersion(a), vb = SplitVersion(b);
+	int diff = NaturalCompare(va.major, vb.major);
+	if (diff == 0)
+		diff = NaturalCompare(va.minor, vb.minor);
+	if (diff == 0)
+		diff = NaturalCompare(va.micro, vb.micro);
+	if (diff != 0)
+		return diff;
+	if (va.preRelease.empty() != vb.preRelease.empty())
+		return va.preRelease.empty() ? 1 : -1;
+	diff = NaturalCompare(va.preRelease, vb.preRelease);
+	if (diff != 0)
+		return diff;
+	return va.revision - vb.revision;
+}
+
+
+bool
+LooksLikeApp(const std::string& name)
+{
+	for (const char* end : {"_devel", "_debuginfo", "_source", "_doc", "_docs", "font", "fonts"})
+		if (EndsWith(name, end))
+			return false;
+	return name.compare(0, 3, "lib") != 0 && name.find("_font") == std::string::npos
+		&& name != "haiku" && name.compare(0, 6, "haiku_") != 0;
+}
+
+
+bool
+Entry::UpdateAvailable() const
+{
+	return !installed.empty() && !available.empty() && CompareVersions(installed, available) < 0;
+}
+
+
+static void
+SortByTitle(std::vector<Entry>& entries)
+{
+	std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+		std::string ta = Lower(a.title), tb = Lower(b.title);
+		return ta != tb ? ta < tb : a.name < b.name;
+	});
+}
+
+
+static Entry
+FromRecord(const PackageRecord& r)
+{
+	Entry e;
+	e.name = e.title = r.name;
+	e.summary = r.summary;
+	e.description = r.description;
+	e.source = r.repository;
+	e.size = r.size;
+	return e;
+}
+
+
+std::vector<Entry>
+MergeCatalog(const std::vector<PackageRecord>& repository,
+	const std::vector<PackageRecord>& installed,
+	const std::map<std::string, HdsPackage>& hds)
+{
+	std::map<std::string, Entry> byName;
+	for (const PackageRecord& r : repository) {
+		auto it = byName.find(r.name);
+		if (it != byName.end() && CompareVersions(r.version, it->second.available) <= 0)
+			continue;
+		Entry e = FromRecord(r);
+		e.available = r.version;
+		byName[r.name] = std::move(e);
+	}
+	for (const PackageRecord& r : installed) {
+		auto it = byName.find(r.name);
+		if (it == byName.end())
+			it = byName.emplace(r.name, FromRecord(r)).first;
+		it->second.installed = r.version;
+	}
+
+	std::vector<Entry> entries;
+	entries.reserve(byName.size());
+	for (auto& [name, e] : byName) {
+		auto it = hds.find(name);
+		if (it == hds.end()) {
+			e.desktop = LooksLikeApp(name);
+		} else {
+			// HDS's texts are in the user's language
+			const HdsPackage& p = it->second;
+			e.hdsKnown = true;
+			if (!p.title.empty())
+				e.title = p.title;
+			if (!p.summary.empty())
+				e.summary = p.summary;
+			if (!p.description.empty())
+				e.description = p.description;
+			if (e.size == 0)
+				e.size = p.size;
+			e.categories = p.categories;
+			e.screenshots = p.screenshots;
+			e.rating = p.rating;
+			e.ratingCount = p.ratingCount;
+			e.desktop = p.desktop;
+			e.prominence = p.prominence;
+		}
+		entries.push_back(std::move(e));
+	}
+	SortByTitle(entries);
+	return entries;
+}
+
+
+void
+MergeForgeApps(std::vector<Entry>& catalog, const std::vector<Entry>& forgeApps)
+{
+	for (const Entry& app : forgeApps) {
+		auto it = std::find_if(catalog.begin(), catalog.end(), [&](const Entry& e) {
+			return e.kind == Entry::ForgeApp && e.address == app.address;
+		});
+		if (it == catalog.end() && !app.name.empty()) {
+			it = std::find_if(catalog.begin(), catalog.end(), [&](const Entry& e) {
+				return e.kind == Entry::RepositoryPackage && e.name == app.name;
+			});
+		}
+		Entry entry = app;
+		entry.kind = Entry::ForgeApp;
+		if (it != catalog.end())
+			*it = std::move(entry);
+		else
+			catalog.push_back(std::move(entry));
+	}
+	SortByTitle(catalog);
+}
+
+
+bool
+Matches(const Entry& entry, Show show, const std::string& category,
+	const std::string& query)
+{
+	switch (show) {
+		case Show::Featured:
+			// HaikuDepot's "prominent" cut-off
+			if (entry.prominence > 200)
+				return false;
+			break;
+		case Show::Apps:
+			if (!entry.desktop && entry.kind != Entry::ForgeApp)
+				return false;
+			break;
+		case Show::AllPackages:
+			break;
+		case Show::Installed:
+			if (entry.installed.empty())
+				return false;
+			break;
+		case Show::Updates:
+			if (!entry.UpdateAvailable())
+				return false;
+			break;
+	}
+	if (!category.empty()
+		&& std::find(entry.categories.begin(), entry.categories.end(), category)
+			== entry.categories.end())
+		return false;
+
+	std::istringstream words(Lower(query));
+	std::string word, text, description;
+	bool haveText = false;
+	while (words >> word) {
+		if (!haveText) {
+			text = Lower(entry.name + "\n" + entry.title + "\n" + entry.summary);
+			description = Lower(entry.description);
+			haveText = true;
+		}
+		if (text.find(word) == std::string::npos
+			&& (word.size() < 3 || description.find(word) == std::string::npos))
+			return false;
+	}
+	return true;
+}

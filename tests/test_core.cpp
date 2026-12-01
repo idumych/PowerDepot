@@ -1,5 +1,8 @@
 // Host-side tests of the portable core: make test
+#include "Archive.h"
+#include "Catalog.h"
 #include "Defaults.h"
+#include "Hds.h"
 #include "Json.h"
 #include "Run.h"
 #include "Search.h"
@@ -8,7 +11,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <thread>
+#include <zlib.h>
 
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); failures++; } } while (0)
@@ -269,6 +274,359 @@ TestDefaults()
 }
 
 
+static std::string
+Gzip(const std::string& data)
+{
+	z_stream z = {};
+	deflateInit2(&z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
+	std::string out(deflateBound(&z, data.size()), '\0');
+	z.next_in = (Bytef*)data.data();
+	z.avail_in = data.size();
+	z.next_out = (Bytef*)&out[0];
+	z.avail_out = out.size();
+	deflate(&z, Z_FINISH);
+	out.resize(z.total_out);
+	deflateEnd(&z);
+	return out;
+}
+
+
+// One tar entry: a ustar header (with a checksum) and the data, padded to 512 bytes.
+static std::string
+TarEntry(const std::string& name, const std::string& data, char type = '0',
+	const std::string& prefix = "")
+{
+	char h[512] = {};
+	memcpy(h, name.data(), std::min<size_t>(name.size(), 100));
+	snprintf(h + 100, 8, "%07o", 0644);
+	snprintf(h + 124, 12, "%011o", (unsigned)data.size());
+	h[156] = type;
+	memcpy(h + 257, "ustar", 6);
+	memcpy(h + 263, "00", 2);
+	memcpy(h + 345, prefix.data(), prefix.size());
+	memset(h + 148, ' ', 8);
+	unsigned sum = 0;
+	for (unsigned char c : h)
+		sum += c;
+	snprintf(h + 148, 8, "%06o", sum);
+	std::string entry(h, 512);
+	entry += data;
+	entry.append((512 - data.size() % 512) % 512, '\0');
+	return entry;
+}
+
+
+static void
+TestArchive()
+{
+	std::string text, out, e;
+	for (int i = 0; i < 5000; i++)
+		text += "line " + std::to_string(i) + "\n";
+	CHECK(Gunzip(Gzip(text), out, e) && out == text);
+	// two gzip members, as a concatenation of .gz files
+	CHECK(Gunzip(Gzip("ab") + Gzip("cd"), out, e) && out == "abcd");
+	std::string gz = Gzip(text);
+	CHECK(!Gunzip(gz.substr(0, gz.size() / 2), out, e) && !e.empty() && out.empty());
+	CHECK(!Gunzip(gz.substr(0, gz.size() - 4), out, e));	// no length in the trailer
+	CHECK(!Gunzip("not gzip at all", out, e));
+	CHECK(!Gunzip("", out, e));
+
+	std::string longName = "hicn/" + std::string(120, 'x') + "/icon.hvif";
+	std::string tar = TarEntry("hicn/", "", '5')
+		+ TarEntry("hicn/info.json", "{}")
+		+ TarEntry("././@LongLink", longName + '\0', 'L')
+		+ TarEntry(longName.substr(0, 100), "HVIF")
+		+ TarEntry("link", "", '2')
+		+ TarEntry("16.png", std::string(600, 'p'), '0', "hicn/pkg")
+		+ std::string(1024, '\0')
+		+ TarEntry("after-the-end", "x");
+	std::vector<std::string> paths;
+	std::vector<size_t> sizes;
+	CHECK(ForEachTarFile(tar, [&](const std::string& path, const char* data, size_t size) {
+		paths.push_back(path);
+		sizes.push_back(size);
+		return true;
+	}));
+	CHECK(paths.size() == 3);
+	CHECK(paths.size() == 3 && paths[0] == "hicn/info.json" && paths[1] == longName
+		&& paths[2] == "hicn/pkg/16.png");
+	CHECK(sizes.size() == 3 && sizes[1] == 4 && sizes[2] == 600);
+	// visit can stop early
+	int count = 0;
+	CHECK(ForEachTarFile(tar, [&](const std::string&, const char*, size_t) {
+		return ++count < 2;
+	}) && count == 2);
+	// a bad checksum, data past the end
+	std::string bad = tar;
+	bad[512 + 10] ^= 1;
+	CHECK(!ForEachTarFile(bad, [](const std::string&, const char*, size_t) { return true; }));
+	CHECK(!ForEachTarFile(tar.substr(0, 512 * 2 + 100),
+		[](const std::string&, const char*, size_t) { return true; }));
+
+	std::map<std::string, HdsIcon> icons;
+	CHECK(ReadHdsIcons(TarEntry("hicn/info.json", "{}") + TarEntry("hicn/a/icon.hvif", "V")
+		+ TarEntry("hicn/b/16.png", "1") + TarEntry("hicn/b/64.png", "6")
+		+ TarEntry("hicn/c/readme", "?"), icons, e));
+	CHECK(icons.size() == 2 && icons["a"].hvif == "V" && icons["b"].png16 == "1"
+		&& icons["b"].png64 == "6" && icons["b"].hvif.empty());
+}
+
+
+static const char* kHdsPackages = R"({"info": {"agent": "hds"}, "items": [
+	{"name": "medo", "isDesktop": true, "isNativeDesktop": true, "prominenceOrdering": 100,
+		"derivedRating": 4.33, "derivedRatingSampleSize": 3,
+		"pkgScreenshots": [{"code": "s2", "width": 800, "height": 600, "ordering": 2},
+			{"code": "s1", "width": 1039, "height": 786, "ordering": 1}],
+		"pkgCategories": [{"code": "audio"}, {"code": "video"}],
+		"pkgVersions": [
+			{"major": "1", "minor": "0", "micro": "0", "preRelease": "beta1", "revision": 1,
+				"architectureCode": "x86_gcc2", "title": "Old Medo", "summary": "s",
+				"description": "d", "payloadLength": 10},
+			{"major": "1", "minor": "0", "micro": "0", "preRelease": "beta1.5", "revision": 2,
+				"architectureCode": "x86_64", "title": "Medo", "summary": "A media editor",
+				"description": "Edits video.", "payloadLength": 1377869},
+			{"major": "2", "revision": 1, "architectureCode": "source", "title": "Src",
+				"summary": "", "description": "", "payloadLength": 5}]},
+	{"name": "scons", "isDesktop": false, "isNativeDesktop": false, "prominenceOrdering": 1000,
+		"derivedRatingSampleSize": 0, "pkgScreenshots": [], "pkgCategories": [],
+		"pkgVersions": [
+			{"major": "4", "minor": "6", "revision": 2, "architectureCode": "x86_64",
+				"title": "SCons", "summary": "", "description": "", "payloadLength": 1},
+			{"major": "4", "minor": "11", "micro": "1", "revision": 0, "architectureCode": "any",
+				"title": "SCons", "summary": "", "description": "", "payloadLength": 2}]}
+]})";
+
+
+static void
+TestHds()
+{
+	std::map<std::string, HdsPackage> packages;
+	std::string e;
+	CHECK(ReadHdsPackages(kHdsPackages, "x86_64", packages, e));
+	CHECK(packages.size() == 2);
+	const HdsPackage& medo = packages["medo"];
+	CHECK(medo.version == "1.0.0~beta1.5-2" && medo.title == "Medo");
+	CHECK(medo.summary == "A media editor" && medo.size == 1377869);
+	CHECK(medo.rating > 4.32 && medo.rating < 4.34 && medo.ratingCount == 3);
+	CHECK(medo.desktop && medo.nativeDesktop && medo.prominence == 100);
+	CHECK(medo.categories == std::vector<std::string>({"audio", "video"}));
+	CHECK(medo.screenshots.size() == 2 && medo.screenshots[0].code == "s1"
+		&& medo.screenshots[0].width == 1039 && medo.screenshots[0].height == 786);
+	const HdsPackage& scons = packages["scons"];
+	CHECK(scons.rating == -1 && scons.ratingCount == 0 && !scons.desktop);
+	CHECK(scons.version == "4.11.1" && scons.size == 2);	// "any" counts as the arch
+	packages.clear();
+	CHECK(ReadHdsPackages(kHdsPackages, "riscv64", packages, e));
+	CHECK(packages["medo"].version == "2-1");				// none for the arch: newest
+	CHECK(!ReadHdsPackages("{\"items\": [", "x86_64", packages, e) && !e.empty());
+
+	std::vector<HdsCategory> categories;
+	CHECK(ReadHdsCategories(R"({"countries": [{"code": "AF", "name": "Afghanistan"}],
+		"pkgCategories": [{"code": "audio", "name": "Audio"}, {"code": "games", "name": "Games"}]})",
+		categories, e));
+	CHECK(categories.size() == 2 && categories[1].code == "games" && categories[1].name == "Games");
+
+	std::vector<HdsSource> sources;
+	CHECK(ReadHdsSources(R"({"items": [
+		{"code": "haikuports", "name": "HaikuPorts", "repositorySources": [
+			{"code": "haikuports_x86_64", "identifier": "tag:haikuports.org,2013:hp/x86_64",
+				"architectureCode": "x86_64", "extraIdentifiers": ["tag:old:hp"]},
+			{"code": "haikuports_x86_gcc2", "identifier": "tag:haikuports.org,2013:hp/x86_gcc2",
+				"architectureCode": "x86_gcc2", "extraIdentifiers": ["tag:old:hp"]}]},
+		{"code": "besly", "repositorySources": [
+			{"code": "besly_x86_64", "identifier": "tag:besly.de,2020:hap",
+				"architectureCode": "x86_64", "extraIdentifiers": []}]}]})", sources, e));
+	CHECK(sources.size() == 3 && sources[0].extraIdentifiers.size() == 1);
+	CHECK(HdsSourceCode(sources, "tag:haikuports.org,2013:hp/x86_64", "x86_64") == "haikuports_x86_64");
+	CHECK(HdsSourceCode(sources, "tag:old:hp", "x86_gcc2") == "haikuports_x86_gcc2");
+	CHECK(HdsSourceCode(sources, "tag:besly.de,2020:hap", "x86_64") == "besly_x86_64");
+	CHECK(HdsSourceCode(sources, "tag:besly.de,2020:hap", "arm64").empty());
+	CHECK(HdsSourceCode(sources, "tag:renku-os.org,2026:renku", "x86_64").empty());
+	CHECK(HdsSourceCode(sources, "", "x86_64").empty());
+
+	CHECK(HdsPackagesUrl("haikuports_x86_64", "en")
+		== "https://depot.haiku-os.org/__pkg/all-haikuports_x86_64-en.json.gz");
+	CHECK(HdsScreenshotUrl("abc", 320, 240)
+		== "https://depot.haiku-os.org/__pkgscreenshot/abc.png?tw=320&th=240");
+}
+
+
+static void
+TestVersions()
+{
+	CHECK(CompareVersions("1.10", "1.9") > 0);
+	CHECK(CompareVersions("1.9", "1.10") < 0);
+	CHECK(CompareVersions("1.0", "1.0") == 0);
+	CHECK(CompareVersions("1.0~beta1", "1.0") < 0);
+	CHECK(CompareVersions("1.0", "1.0~beta1") > 0);
+	CHECK(CompareVersions("1.0~beta2", "1.0~beta10") < 0);
+	CHECK(CompareVersions("1.2.3-1", "1.2.3-2") < 0);
+	CHECK(CompareVersions("1.2.3-10", "1.2.3-9") > 0);
+	CHECK(CompareVersions("1.2.3", "1.2.3-1") < 0);
+	CHECK(CompareVersions("r1~beta6_hrev59866_53-1", "r1~beta6_hrev59866_60-1") < 0);
+	CHECK(CompareVersions("r1~beta6_hrev59866_60", "r1~beta6_hrev59866_53") > 0);
+	CHECK(CompareVersions("1.2", "1.2.0") < 0);
+	CHECK(CompareVersions("2", "10") < 0);
+	CHECK(CompareVersions("1.2.3.10", "1.2.3.9") > 0);		// micro keeps the dots
+	CHECK(CompareVersions("1.0a", "1.0b") < 0);
+	CHECK(CompareVersions("1.01", "1.1") == 0);
+
+	Entry e;
+	CHECK(!e.UpdateAvailable());
+	e.installed = "1.0-1";
+	CHECK(!e.UpdateAvailable());	// nothing offered
+	e.available = "1.0-2";
+	CHECK(e.UpdateAvailable());
+	e.available = "1.0-1";
+	CHECK(!e.UpdateAvailable());
+	e.installed = "1.1-1";
+	CHECK(!e.UpdateAvailable());	// newer than offered
+}
+
+
+static void
+TestLooksLikeApp()
+{
+	CHECK(LooksLikeApp("webpositive"));
+	CHECK(LooksLikeApp("fontforge"));
+	CHECK(LooksLikeApp("haikudepot"));
+	CHECK(!LooksLikeApp("ffmpeg_devel"));
+	CHECK(!LooksLikeApp("gcc_debuginfo"));
+	CHECK(!LooksLikeApp("medo_source"));
+	CHECK(!LooksLikeApp("python3_doc"));
+	CHECK(!LooksLikeApp("libpng16"));
+	CHECK(!LooksLikeApp("noto_sans_font"));
+	CHECK(!LooksLikeApp("dejavu_fonts"));
+	CHECK(!LooksLikeApp("18thcenturykurrentfont"));
+	CHECK(!LooksLikeApp("haiku"));
+	CHECK(!LooksLikeApp("haiku_loader"));
+}
+
+
+static PackageRecord
+Record(const std::string& name, const std::string& version, const std::string& repository)
+{
+	PackageRecord r;
+	r.name = name;
+	r.version = version;
+	r.summary = name + " summary";
+	r.repository = repository;
+	return r;
+}
+
+
+static const Entry*
+Find(const std::vector<Entry>& entries, const std::string& name)
+{
+	for (const Entry& e : entries)
+		if (e.name == name)
+			return &e;
+	return nullptr;
+}
+
+
+static void
+TestCatalog()
+{
+	std::map<std::string, HdsPackage> hds;
+	std::string e;
+	CHECK(ReadHdsPackages(kHdsPackages, "x86_64", hds, e));
+
+	std::vector<Entry> catalog = MergeCatalog(
+		{Record("medo", "1.0.0~beta1.5-2", "HaikuPorts"), Record("zlib", "1.3-1", "HaikuPorts"),
+			Record("zlib", "1.3.1-1", "Renku"), Record("zlib", "1.2-1", "Other"),
+			Record("apple", "1.0-1", "HaikuPorts"), Record("libfoo", "2-1", "HaikuPorts")},
+		{Record("zlib", "1.3-1", ""), Record("mytool", "0.1-1", "")}, hds);
+	CHECK(catalog.size() == 5);
+
+	const Entry* zlib = Find(catalog, "zlib");
+	CHECK(zlib != nullptr && zlib->available == "1.3.1-1" && zlib->source == "Renku");
+	CHECK(zlib != nullptr && zlib->installed == "1.3-1" && zlib->UpdateAvailable());
+	CHECK(zlib != nullptr && !zlib->hdsKnown && zlib->desktop && zlib->title == "zlib");
+
+	const Entry* mytool = Find(catalog, "mytool");
+	CHECK(mytool != nullptr && mytool->installed == "0.1-1" && mytool->available.empty());
+	CHECK(mytool != nullptr && mytool->summary == "mytool summary" && !mytool->UpdateAvailable());
+
+	const Entry* medo = Find(catalog, "medo");
+	CHECK(medo != nullptr && medo->hdsKnown && medo->title == "Medo" && medo->desktop);
+	CHECK(medo != nullptr && medo->summary == "A media editor" && medo->rating > 4);
+	CHECK(medo != nullptr && medo->prominence == 100 && medo->screenshots.size() == 2);
+	CHECK(medo != nullptr && medo->size == 1377869 && medo->installed.empty());
+	CHECK(!Find(catalog, "libfoo")->desktop);
+
+	// sorted by title, case aside
+	std::vector<std::string> titles;
+	for (const Entry& entry : catalog)
+		titles.push_back(entry.title);
+	CHECK(titles == std::vector<std::string>({"apple", "libfoo", "Medo", "mytool", "zlib"}));
+
+	Entry forge;
+	forge.kind = Entry::ForgeApp;
+	forge.name = "zlib";
+	forge.title = "Zlib from GitHub";
+	forge.source = "GitHub";
+	forge.address = "https://github.com/madler/zlib";
+	forge.available = "1.4";
+	Entry other = forge;
+	other.name = "powermix";
+	other.title = "PowerMix";
+	other.address = "https://github.com/idumych/powermix";
+	MergeForgeApps(catalog, {forge, other});
+	CHECK(catalog.size() == 6);
+	zlib = Find(catalog, "zlib");
+	CHECK(zlib != nullptr && zlib->kind == Entry::ForgeApp && zlib->source == "GitHub");
+	// again, with a newer release: replaced by address, not added
+	forge.available = "1.5";
+	MergeForgeApps(catalog, {forge});
+	CHECK(catalog.size() == 6 && Find(catalog, "zlib")->available == "1.5");
+	CHECK(catalog[4].title == "PowerMix" && catalog.back().title == "Zlib from GitHub");
+}
+
+
+static void
+TestMatches()
+{
+	Entry e;
+	e.name = "medo";
+	e.title = "Medo";
+	e.summary = "A media editor";
+	e.description = "Edits UHD video with OpenGL effects.";
+	e.categories = {"audio", "video"};
+	e.desktop = true;
+	e.prominence = 100;
+
+	CHECK(Matches(e, Show::Featured, "", ""));
+	CHECK(Matches(e, Show::Apps, "", ""));
+	CHECK(Matches(e, Show::AllPackages, "", ""));
+	CHECK(!Matches(e, Show::Installed, "", ""));
+	CHECK(!Matches(e, Show::Updates, "", ""));
+	e.installed = "1.0-1";
+	e.available = "1.0-2";
+	CHECK(Matches(e, Show::Installed, "", ""));
+	CHECK(Matches(e, Show::Updates, "", ""));
+	e.prominence = 1000;
+	CHECK(!Matches(e, Show::Featured, "", ""));
+	e.desktop = false;
+	CHECK(!Matches(e, Show::Apps, "", ""));
+	CHECK(Matches(e, Show::AllPackages, "", ""));
+	e.kind = Entry::ForgeApp;
+	CHECK(Matches(e, Show::Apps, "", ""));
+
+	CHECK(Matches(e, Show::AllPackages, "video", ""));
+	CHECK(!Matches(e, Show::AllPackages, "games", ""));
+
+	CHECK(Matches(e, Show::AllPackages, "", "MEDIA  medo"));
+	CHECK(Matches(e, Show::AllPackages, "", "editor"));
+	CHECK(!Matches(e, Show::AllPackages, "", "media gimp"));
+	CHECK(Matches(e, Show::AllPackages, "", "opengl"));		// in the description
+	CHECK(Matches(e, Show::AllPackages, "", "uhd"));
+	CHECK(!Matches(e, Show::AllPackages, "", "gl"));		// too short for the description
+	CHECK(Matches(e, Show::AllPackages, "", "ed"));			// short, but in the name
+	CHECK(!Matches(e, Show::AllPackages, "games", "medo"));
+}
+
+
 int
 main()
 {
@@ -279,6 +637,12 @@ main()
 	TestRun();
 	TestSearch();
 	TestDefaults();
+	TestArchive();
+	TestHds();
+	TestVersions();
+	TestLooksLikeApp();
+	TestCatalog();
+	TestMatches();
 	printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
 	return failures != 0;
 }
