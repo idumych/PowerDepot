@@ -1,73 +1,85 @@
-# PowerUp
+# Power Depot
 
-Installs and updates apps on Haiku and Renku OS straight from their releases on a
-code forge, like Obtainium does on Android.
+Finds, installs and updates apps on Haiku and Renku OS, from the system's package
+repositories and from developers' own releases on GitHub, GitLab and Codeberg.
+It's an alternative to HaikuDepot, and it replaces PowerUp.
 
-Add a project's address, for example `https://github.com/idumych/PowerVM`. PowerUp
-reads the project's latest release through the forge's API, picks the `.hpkg` asset
-for this computer's architecture (x86_64 or arm64) and installs it with
-`pkgman install -y`. It checks every project when it starts, sends a notification
-when newer releases are out, and updates the selected app (with a progress bar in its
-Status column while it downloads) or all of them. The list's columns (name, installed
-and latest version, status, forge, project) sort by a click on their title, and the
-sort, widths and order are remembered. The Add app window shows the latest release as
-you type the address, and fills it in when a project's address is on the clipboard.
-Open starts an installed app, like HaikuDepot's Open button; double-clicking a row
-does too, or shows the release page when there's nothing to open.
+![Power Depot's window: apps from HaikuPorts with their icons, 0 A.D. selected, showing its rating, size, category and a screenshot](docs/screenshots/haiku-main-window.png)
 
-The list starts with the Power apps (PowerUp itself, Powergram, PowerDesk, Power
-Theme, PowerVM, PowerSnitch, PowerMix, PowerPaint and PowerPlay), added but not
-installed. One you remove stays removed; adding it again by hand brings it back.
+## What it does
 
-Find apps (File ▸ Find apps…) searches GitHub, GitLab.com and Codeberg and shows only
-projects made for Haiku or Renku OS, judged by their topics, owner and description, so
-haiku poems, the JAX library and the Renku data science platform stay out. Pick one to
-see its latest release, then add it. GitHub allows ten searches a minute without an
-account, and each search uses two.
+- **One list of everything:** every package in the repositories `pkgman` uses,
+  with the titles, descriptions, icons, screenshots, ratings and categories
+  [HaikuDepotServer](https://depot.haiku-os.org) has for them, plus the apps you
+  follow on code forges.
+- **Search and filters:** the list filters as you type. Show picks Featured, Apps,
+  All packages, Installed or Updates; the category menu narrows it further. The
+  sort, column widths, filters and window size are remembered.
+- **Details:** the selected package's icon, rating, version, size, repository and
+  categories, its description, and its screenshots (◀ ▶ steps through them).
+- **Install, update, uninstall and open** with a click: `pkgman` does the work, one
+  package at a time, and the row shows how it's going. Open starts the app from its
+  Deskbar entry, like HaikuDepot's Open.
+- **Updates:** the header counts the apps that can be updated and Update all updates
+  them. System packages (`haiku`, compilers, libraries) are left to SoftwareUpdater,
+  as in HaikuDepot; Show ▸ Updates still lists them to update one by one. Power Depot
+  sends a notification when apps can be updated.
+- **Apps from forges** (PowerUp's job): add a project's address, for example
+  `https://github.com/idumych/PowerVM`, with File ▸ Add app from a forge…, or search
+  GitHub, GitLab and Codeberg for apps made for Haiku and Renku with File ▸ Find apps
+  on forges…. Power Depot reads the project's latest release, picks the `.hpkg` for
+  this computer's architecture and installs it. The Power apps (PowerUp, Powergram,
+  PowerDesk, Power Theme, PowerVM, PowerSnitch, PowerMix, PowerPaint and PowerPlay)
+  are listed from the start; one you remove stays removed.
 
-![PowerUp's main window: the Power apps sorted by name, PowerSnitch up to date and Power Theme with an update available](docs/screenshots/renku-main-window.png)
+![Featured games, with 2048 selected: its rating, size and a screenshot](docs/screenshots/haiku-featured-games.png)
 
-![The Add app window with an address taken from the clipboard, previewing PowerMix's latest release](docs/screenshots/renku-add-app.png)
+![Installed packages, with the ones that can be updated marked, and BePDF selected with its Open and Uninstall buttons](docs/screenshots/haiku-installed.png)
 
-![Find apps: a search for "paint" showing only paint programs made for Haiku, with PowerPaint's latest release previewed](docs/screenshots/renku-find-apps.png)
+## Replacing PowerUp
 
-*Screenshots from Renku OS with Power Theme's Renku Light theme.*
+Installing Power Depot removes PowerUp (its package says `replaces powerup`). On its
+first start Power Depot takes over PowerUp's list of apps, including the ones you
+removed, from `~/config/settings/PowerUp`.
 
-## Sources
+## Where the data comes from
 
-| Forge | Addresses |
+| What | From |
 |---|---|
-| GitHub | `https://github.com/<owner>/<repo>` |
-| GitLab | `https://gitlab.com/<group>/<project>` and self-hosted GitLab |
-| Forgejo / Gitea | Codeberg (`https://codeberg.org/<owner>/<repo>`) and any other Forgejo or Gitea server |
+| Packages, versions, what's installed | the package kit: the repositories `pkgman` is set up with |
+| Titles, descriptions, icons, screenshots, ratings, categories | HaikuDepotServer's public data, the files HaikuDepot downloads, kept in `~/config/cache/PowerDepot` and fetched again once a day |
+| Apps from forges | the GitHub, GitLab and Forgejo/Gitea release APIs |
 
-A release must have a `.hpkg` asset for the architecture; PowerUp doesn't build from
-source.
+HaikuDepotServer only knows the repositories it lists (HaikuPorts, BeSly, FatElk and a
+few more). Packages from other repositories, Renku's own for example, show with the
+package kit's name, summary and description, the package's own icon once it's
+installed, and no screenshots or ratings; Power Depot guesses from their names which
+of them are apps.
 
 ## Needs
 
 Haiku R1/beta6 or Renku OS, x86_64 or arm64, with `curl` (the package installs it).
-Installed versions are read through the package kit (libpackage).
-
-PowerUp is for Haiku and Renku only: installing `.hpkg` packages makes no sense on
-VitruvianOS (V\OS, a BeOS-like OS based on Linux) or on Linux, which have their own
-updaters (apt, the distribution's package manager). So there's no `.deb` and no
-AppImage.
 
 ## Build
 
 On Haiku or Renku with `gcc` and the system headers (`haiku_devel`):
 
-    make            # ./PowerUp
-    make test       # host-side tests (any OS)
+    make            # ./PowerDepot
+    make test       # host-side tests of the portable core (any OS, needs zlib)
+
+The portable core (`src/core`: HaikuDepotServer's data, gzip and tar, the merged
+catalog and its filters, forge releases) has no Haiku headers and is tested on the
+host; `src/app` is the Haiku interface.
 
 ## Status
 
+Version 0.1.0, not released yet.
+
 | Platform | State |
 |---|---|
-| Haiku R1/beta6, x86_64 | 0.3.0 package tested in QEMU: the Power apps listed and checked on GitHub, add a project (with the release preview), install, update (fake Forgejo server), Find apps, Open |
-| Renku OS, x86_64 | Same package as Haiku; 0.2.0 ran on Power Renku 8 (it lists, installs and checks the Power apps), 0.3.0 not tested on Renku yet |
-| Renku OS, arm64 | 0.3.0 package tested on the Renku arm64 nightly in emulated QEMU: add, install, update (fake Forgejo server); HTTPS fails there until the clock is set |
+| Haiku R1/beta6, x86_64 | Tested in QEMU: the catalog with HaikuDepotServer's data, search and filters, the detail view with screenshots, installing, opening and uninstalling a HaikuPorts app, the Power apps from GitHub, installing one from its release, refreshing the repositories |
+| Renku OS, x86_64 | Being tested |
+| Renku OS, arm64 | Not tested yet |
 
 ## Licence
 
