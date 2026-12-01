@@ -1000,8 +1000,10 @@ MainWindow::AddForgeApp(const char* address, bool check, bool install)
 	std::string error;
 	if (!ParseSource(address, source, error))
 		return;
+	// the same project however it's spelled: forges ignore case in addresses
+	std::string key = AddressKey(address);
 	for (ForgeApp& app : fForge) {
-		if (app.source.WebUrl() == source.WebUrl()) {
+		if (AddressKey(app.address) == key) {
 			if (check) {
 				Select(app.address);
 				if (const Entry* entry = Find(app.address); install && entry != nullptr)
