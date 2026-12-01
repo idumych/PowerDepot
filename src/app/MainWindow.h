@@ -51,13 +51,8 @@ private:
 		// package still matches before the first check succeeds.
 		std::string Name() const
 		{
-			if (!release.package.empty())
-				return release.package;
-			std::string name;
-			for (char c : source.Name())
-				if (c != '-')
-					name += tolower((unsigned char)c);
-			return name;
+			return release.package.empty()
+				? ProjectPackageName(source.Name()) : release.package;
 		}
 	};
 

@@ -41,7 +41,7 @@ struct ReleaseCard {
 
 	std::string Name() const
 	{
-		return release.package.empty() ? source.Name() : release.package;
+		return release.package.empty() ? ProjectPackageName(source.Name()) : release.package;
 	}
 
 	// From a CheckThread answer, with what's installed.

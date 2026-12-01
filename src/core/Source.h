@@ -64,3 +64,7 @@ bool SafeFileName(const std::string& name);
 // "hello-1.0.1-1-x86_64.hpkg" -> package "hello", version "1.0.1-1". False when
 // the name doesn't follow that pattern.
 bool SplitPackageFile(const std::string& file, std::string& package, std::string& version);
+
+// The package name a project's release is expected to have before one was seen: the
+// project's name in lower case without '-' ("power-theme" -> "powertheme").
+std::string ProjectPackageName(const std::string& project);

@@ -272,3 +272,14 @@ ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
 	out = r;
 	return true;
 }
+
+
+std::string
+ProjectPackageName(const std::string& project)
+{
+	std::string name;
+	for (char c : project)
+		if (c != '-')
+			name += tolower((unsigned char)c);
+	return name;
+}

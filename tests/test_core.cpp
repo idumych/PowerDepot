@@ -148,6 +148,10 @@ TestRelease()
 		"assets": [{"name": "p-1-1-x86_64.hpkg",
 		"browser_download_url": "https://example.org/p-1-1-x86_64.hpkg"}]})";
 	CHECK(ReadRelease(Source::GitHub, file, "x86_64", r, e) && r.page.empty());
+
+	CHECK(ProjectPackageName("power-theme") == "powertheme");
+	CHECK(ProjectPackageName("PowerVM") == "powervm");
+	CHECK(ProjectPackageName("hello_world") == "hello_world");
 }
 
 
