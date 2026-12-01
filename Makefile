@@ -1,19 +1,20 @@
-# PowerUp: installs apps from their GitHub, GitLab and Codeberg releases and keeps
+# PowerDepot: installs apps from their GitHub, GitLab and Codeberg releases and keeps
 # them up to date. Haiku/Renku only.
-#   make        -> ./PowerUp (on Haiku or Renku; HAIKU_CROSS=1 cross-builds arm64)
+#   make        -> ./PowerDepot (on Haiku or Renku; HAIKU_CROSS=1 cross-builds arm64)
 #   make test   -> host-side unit tests (any OS)
 
-NAME     := PowerUp
-RDEF     := PowerUp.rdef
+NAME     := PowerDepot
+RDEF     := PowerDepot.rdef
 CXX      ?= g++
 CXXFLAGS ?= -O2 -g
 # BColumnListView: in the private headers on R1/beta6, a static library
 PRIVATE  := /boot/system/develop/headers/private
 override CXXFLAGS += -std=c++17 -Wall -Wno-multichar -Isrc/core -Isrc/app
-CORE     := src/core/Defaults.cpp src/core/Json.cpp src/core/Run.cpp src/core/Search.cpp \
+CORE     := src/core/Archive.cpp src/core/Catalog.cpp src/core/Defaults.cpp src/core/Hds.cpp \
+            src/core/Json.cpp src/core/Run.cpp src/core/Search.cpp \
             src/core/Source.cpp
 SRCS     := $(CORE) src/app/App.cpp src/app/MainWindow.cpp
-LIBS     := -lbe -lpackage -lcolumnlistview
+LIBS     := -lbe -lpackage -lcolumnlistview -ltranslation -lz
 
 ifneq ($(HAIKU_CROSS),)
   # . <work>/env.sh from tools/haiku-arm64/make-sysroot.sh first
@@ -42,7 +43,7 @@ $(NAME): $(OBJS) $(RDEF)
 
 test:
 	@mkdir -p obj
-	$(CXX) -std=c++17 -Wall -pthread -Isrc/core $(CORE) tests/test_core.cpp -o obj/test_core
+	$(CXX) -std=c++17 -Wall -pthread -Isrc/core $(CORE) tests/test_core.cpp -o obj/test_core -lz
 	./obj/test_core
 
 hpkg:

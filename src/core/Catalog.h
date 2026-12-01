@@ -1,0 +1,74 @@
+// Power Depot's catalog: packages from the system's repositories, the extras
+// HaikuDepotServer has for them, and apps from forge releases (PowerUp's sources),
+// merged into one list, with the filters and search the window offers.
+// Portable: no Haiku headers, tested on the host.
+#pragma once
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "Hds.h"
+
+// A package as the package kit reports it, from a repository's cache or from the
+// active (installed) packages.
+struct PackageRecord {
+	std::string name, version;		// version as BPackageVersion::ToString() writes it
+	std::string summary, description;
+	std::string repository;			// the repository's name ("HaikuPorts"), "" when installed
+	std::string repositoryIdentifier;
+	long long size = 0;				// 0 when unknown
+};
+
+struct Entry {
+	enum Kind { RepositoryPackage, ForgeApp } kind = RepositoryPackage;
+
+	std::string name;				// the package name: what pkgman installs
+	std::string title;				// HDS title, else name
+	std::string summary, description;
+	std::string source;				// repository name, or the forge ("GitHub")
+	std::string address;			// ForgeApp: the project's web address
+	std::string available;			// newest version offered, "" when unknown
+	std::string installed;			// "" when not installed
+	std::vector<std::string> categories;
+	std::vector<HdsScreenshot> screenshots;
+	double rating = -1;
+	int ratingCount = 0;
+	long long size = 0;
+	bool desktop = false;			// an app, not a library or a tool
+	bool hdsKnown = false;			// HaikuDepotServer had data for it
+	int prominence = 1000;
+
+	bool UpdateAvailable() const;	// installed and older than available
+};
+
+// Haiku's version order, as BPackageVersion::Compare(): major.minor.micro compared
+// part by part, numbers as numbers and text as text; a "~pre" release sorts before
+// the release; then the revision after the last '-'. <0, 0, >0.
+int CompareVersions(const std::string& a, const std::string& b);
+
+// Whether a package is an app when HaikuDepotServer doesn't say: not a _devel,
+// _debuginfo, _source or _doc package, not lib…, not a font or a haiku system package.
+// shortcut: guessed from the name only; reading each package's Deskbar entries would be exact.
+bool LooksLikeApp(const std::string& name);
+
+// One entry per package name. repository: every repository's packages (the same name
+// in several repositories: the newest version wins); installed: the active packages;
+// hds: HaikuDepotServer's data by package name (may be empty). The result is sorted
+// by title, case aside.
+std::vector<Entry> MergeCatalog(const std::vector<PackageRecord>& repository,
+	const std::vector<PackageRecord>& installed,
+	const std::map<std::string, HdsPackage>& hds);
+
+// Adds or replaces the forge apps (kind ForgeApp, matched by address; a forge app
+// whose package name is also a repository package replaces that entry, since the user
+// asked for that project) and keeps catalog sorted by title.
+void MergeForgeApps(std::vector<Entry>& catalog, const std::vector<Entry>& forgeApps);
+
+enum class Show { Featured, Apps, AllPackages, Installed, Updates };
+
+// The window's filter: what to show, a category code ("" for all) and the search
+// text (every word must appear in the name, title or summary, case aside; the
+// description counts too when a word is 3 letters or longer).
+bool Matches(const Entry& entry, Show show, const std::string& category,
+	const std::string& query);
