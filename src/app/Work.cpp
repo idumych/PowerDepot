@@ -280,7 +280,7 @@ PackagesThread(BMessenger target, bool refresh, bool hds)
 	}
 
 	PackageData* data = new PackageData;
-	ReadRepositories(data->repository, data->repositories, data->error);
+	ReadRepositories(data->repository, data->repositories, data->uncached, data->error);
 	ReadInstalled(data->installed, data->installedFiles);
 	std::vector<Repository> repositories = data->repositories;
 	BMessage message(MSG_PACKAGES);

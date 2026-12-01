@@ -7,6 +7,7 @@
 #include <Architecture.h>
 #include <Bitmap.h>
 #include <DataIO.h>
+#include <Entry.h>
 #include <File.h>
 #include <FindDirectory.h>
 #include <IconUtils.h>
@@ -16,7 +17,9 @@
 #include <package/PackageInfo.h>
 #include <package/PackageInfoSet.h>
 #include <package/PackageRoster.h>
+#include <package/PackageResolvable.h>
 #include <package/RepositoryCache.h>
+#include <package/RepositoryConfig.h>
 #include <package/RepositoryInfo.h>
 #include <package/hpkg/NoErrorOutput.h>
 #include <package/hpkg/PackageContentHandler.h>
@@ -39,6 +42,16 @@ Record(const BPackageInfo& info)
 	record.version = info.Version().ToString().String();
 	record.summary = info.Summary().String();
 	record.description = info.Description().String();
+	// an "app:NAME" resolvable: the package has an app (HaikuPorts' recipes declare
+	// one for each Deskbar entry)
+	record.providesApp = 0;
+	const BObjectList<BPackageResolvable, true>& provides = info.ProvidesList();
+	for (int32 i = 0; i < provides.CountItems(); i++) {
+		if (provides.ItemAt(i)->Name().StartsWith("app:")) {
+			record.providesApp = 1;
+			break;
+		}
+	}
 	return record;
 }
 
@@ -104,6 +117,7 @@ struct CacheVisit {
 	std::vector<PackageRecord>* records;
 	std::string repository, identifier;
 	BPackageArchitecture architecture;
+	int priority;
 };
 
 
@@ -117,6 +131,7 @@ VisitPackage(void* context, const BPackageInfo& info)
 	PackageRecord record = Record(info);
 	record.repository = visit->repository;
 	record.repositoryIdentifier = visit->identifier;
+	record.priority = visit->priority;
 	visit->records->push_back(std::move(record));
 	return true;
 }
@@ -124,10 +139,11 @@ VisitPackage(void* context, const BPackageInfo& info)
 
 bool
 ReadRepositories(std::vector<PackageRecord>& records, std::vector<Repository>& repositories,
-	std::string& error)
+	std::vector<std::string>& uncached, std::string& error)
 {
 	records.clear();
 	repositories.clear();
+	uncached.clear();
 	BPackageRoster roster;
 	BStringList names;
 	if (roster.GetRepositoryNames(names) != B_OK) {
@@ -135,15 +151,33 @@ ReadRepositories(std::vector<PackageRecord>& records, std::vector<Repository>& r
 		return false;
 	}
 	BPackageArchitecture architecture = MachineArchitecture();
+	BPath userCaches, commonCaches;
+	roster.GetUserRepositoryCachePath(&userCaches, false);
+	roster.GetCommonRepositoryCachePath(&commonCaches, false);
 	for (int32 i = 0; i < names.CountStrings(); i++) {
+		const BString& name = names.StringAt(i);
+		// a repository not refreshed yet has no cache: looked for first, since the
+		// package kit says "Failed to open repository file" on stderr otherwise
+		BEntry user(BPath(userCaches.Path(), name.String()).Path());
+		BEntry common(BPath(commonCaches.Path(), name.String()).Path());
 		BRepositoryCache cache;
-		if (roster.GetRepositoryCache(names.StringAt(i), &cache) != B_OK)
-			continue;	// not refreshed yet
+		if ((!user.Exists() && !common.Exists())
+			|| roster.GetRepositoryCache(name, &cache) != B_OK) {
+			uncached.push_back(name.String());
+			continue;
+		}
 		Repository repository;
 		repository.name = cache.Info().Name().String();
 		repository.identifier = cache.Info().Identifier().String();
 		repositories.push_back(repository);
-		CacheVisit visit = { &records, repository.name, repository.identifier, architecture };
+		// the configured priority, else the repository's own, as the solver does
+		BRepositoryConfig config;
+		int priority = cache.Info().Priority();
+		if (roster.GetRepositoryConfig(name, &config) == B_OK
+			&& config.Priority() != BRepositoryConfig::kUnsetPriority)
+			priority = config.Priority();
+		CacheVisit visit = { &records, repository.name, repository.identifier, architecture,
+			priority };
 		cache.GetPackageInfos(VisitPackage, &visit);
 	}
 	return true;

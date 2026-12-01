@@ -1239,7 +1239,7 @@ MainWindow::MaybeNotify()
 {
 	// which packages are apps comes from HaikuDepotServer: guessed from the names
 	// until then, which counts libraries and tools too
-	if (fNotified || !fPackagesLoaded || !fHdsReceived || fLaunchChecks > 0)
+	if (fNotified || !fPackagesLoaded || !fHdsReceived || fLaunchChecks > 0 || fRefreshing)
 		return;
 	fNotified = true;
 	int updates = 0;
@@ -1469,8 +1469,16 @@ MainWindow::MessageReceived(BMessage* message)
 			fInstalledRecords = std::move(data->installed);
 			fInstalled = std::move(data->installedFiles);
 			fPackagesError = data->error;
+			bool uncached = !data->uncached.empty();
 			delete data;
 			fPackagesLoaded = true;
+			if (uncached && !fRefreshedForCache && !fRefreshing) {
+				// a repository never refreshed (a fresh install): its packages are
+				// missing until "pkgman refresh", so that runs once, now
+				fRefreshedForCache = true;
+				fRefreshing = true;
+				std::thread(PackagesThread, BMessenger(this), true, true).detach();
+			}
 			Merge();
 			MaybeNotify();
 			break;

@@ -125,6 +125,7 @@ private:
 	bool fPackagesLoaded = false;
 	bool fHdsLoading = true;
 	bool fRefreshing = false;
+	bool fRefreshedForCache = false;	// refreshed once for a repository without a cache
 	std::string fPackagesError, fHdsError;
 
 	// icons and apps, by package name

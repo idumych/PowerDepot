@@ -35,10 +35,12 @@ struct Repository {
 };
 
 // Every package in the system's repository caches for this machine's architecture
-// (or "any"), and the repositories themselves. False with error set when the package
-// kit couldn't list the repositories.
+// (or "any"), and the repositories themselves. uncached: the configured repositories
+// without a cache yet (never refreshed). False with error set when the package kit
+// couldn't list the repositories.
 bool ReadRepositories(std::vector<PackageRecord>& records,
-	std::vector<Repository>& repositories, std::string& error);
+	std::vector<Repository>& repositories, std::vector<std::string>& uncached,
+	std::string& error);
 
 // HaikuDepotServer's name for this machine's architecture ("x86_64").
 std::string HdsArchitecture();

@@ -32,6 +32,7 @@ struct PackageData {
 	std::vector<PackageRecord> repository, installed;
 	std::map<std::string, Installed> installedFiles;
 	std::vector<Repository> repositories;
+	std::vector<std::string> uncached;	// configured repositories never refreshed
 	std::string error;
 };
 
