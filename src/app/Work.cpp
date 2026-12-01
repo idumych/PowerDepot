@@ -215,24 +215,35 @@ StaleFiles(const HdsFiles& files, const std::vector<std::string>& codes)
 static void
 SyncHds(BMessenger target, const std::vector<Repository>& repositories)
 {
+	// one sync at a time (launch and Refresh repositories can overlap): two would
+	// write the same .tmp files, and their answers could arrive out of order
+	static std::mutex sLock;
+	std::lock_guard<std::mutex> lock(sLock);
+
 	HdsFiles files = { CacheDirectory().Path() };
-	auto send = [&](HdsData* data) {
+	std::vector<std::string> codes = SourceCodes(files, repositories);
+	auto send = [&](bool more, std::string error) {
+		HdsData* data = LoadHds(files, codes);
+		data->more = more;
+		if (!more && codes.empty() && error.empty())
+			error = "doesn't know these repositories";
+		if (!error.empty())
+			data->error = "HaikuDepotServer " + error;
 		BMessage message(MSG_HDS);
 		message.AddPointer("data", data);
 		if (target.SendMessage(&message) != B_OK)
 			delete data;
 	};
 
-	std::vector<std::string> codes = SourceCodes(files, repositories);
 	DownloadList downloads = StaleFiles(files, codes);
-	if (!codes.empty()) {
-		// the cached copy at once
-		HdsData* data = LoadHds(files, codes);
-		data->more = !downloads.empty();
-		send(data);
-	}
-	if (downloads.empty())
+	if (downloads.empty()) {
+		// all fresh: the cached copy, also when the server knows none of the
+		// repositories (Renku's), for its categories and icons
+		send(false, "");
 		return;
+	}
+	if (!codes.empty())
+		send(true, "");		// the cached copy at once, the fresh one below
 
 	std::string error;
 	// the repository list first: it says which package files there are
@@ -248,12 +259,7 @@ SyncHds(BMessenger target, const std::vector<Repository>& repositories)
 		if (!Download(download.first, download.second, "120", failed) && error.empty())
 			error = failed;
 	}
-	HdsData* data = LoadHds(files, codes);
-	if (codes.empty() && error.empty())
-		error = "doesn't know these repositories";
-	if (!error.empty())
-		data->error = "HaikuDepotServer " + error;
-	send(data);
+	send(false, error);
 }
 
 
