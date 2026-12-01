@@ -35,6 +35,7 @@
 #include "Common.h"
 #include "Defaults.h"
 #include "DetailView.h"
+#include "ForgeMediaWork.h"
 #include "ForgeWindows.h"
 #include "PlanWindow.h"
 #include "Work.h"
@@ -349,8 +350,12 @@ MainWindow::MainWindow()
 	fSearch->MakeFocus(true);
 
 	fLaunchChecks = fForge.size();
-	for (ForgeApp& app : fForge)
+	for (ForgeApp& app : fForge) {
+		// the icon and screenshots cached at the last start, before the check
+		std::thread(ForgeMediaThread, BMessenger(this), app.address, app.source,
+			app.release, false).detach();
 		Check(app);
+	}
 	std::thread(PackagesThread, BMessenger(this), false, true).detach();
 	std::thread(SpritzThread, BMessenger(this)).detach();
 }
@@ -375,6 +380,7 @@ MainWindow::QuitRequested()
 {
 	SaveSettings();
 	StopPackageApps();
+	StopForgeMedia();
 	return true;
 }
 
@@ -516,6 +522,7 @@ MainWindow::ForgeEntries() const
 		entry.size = app.release.size;
 		entry.desktop = true;
 		entry.summary = app.source.path + " on " + entry.source;
+		entry.screenshots = ForgeScreenshots(app.address);
 		// HaikuDepotServer's data and the package's own texts come from MergeForgeApps,
 		// only when the package by this name is this project
 		auto installed = fInstalled.find(entry.name);
@@ -1649,8 +1656,12 @@ MainWindow::MessageReceived(BMessage* message)
 				app->error = message->GetString("error", "");
 				// a failed check keeps the release seen before, for its name and
 				// version, but nothing is installed from it (CanInstall)
-				if (app->error.empty())
+				if (app->error.empty()) {
 					app->release = ReleaseFrom(*message);
+					// its icon from the release's package, its screenshots
+					std::thread(ForgeMediaThread, BMessenger(this), app->address,
+						app->source, app->release, true).detach();
+				}
 				std::string address = app->address;
 				bool install = app->installAfterCheck;
 				app->installAfterCheck = false;
@@ -1665,6 +1676,10 @@ MainWindow::MessageReceived(BMessage* message)
 			MaybeNotify();
 			break;
 		}
+
+		case MSG_FORGE_MEDIA:
+			Merge();	// ForgeEntries() has the new screenshots
+			break;
 
 		case MSG_PROGRESS:
 		{

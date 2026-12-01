@@ -14,10 +14,12 @@ CORE     := src/core/Archive.cpp src/core/Catalog.cpp src/core/Defaults.cpp src/
             src/core/Json.cpp src/core/Run.cpp src/core/Search.cpp \
             src/core/Source.cpp \
             src/core/Spritz.cpp
+CORE     += src/core/ForgeMedia.cpp
 SRCS     := $(CORE) src/app/App.cpp src/app/Common.cpp src/app/DetailView.cpp \
             src/app/ForgeWindows.cpp src/app/MainWindow.cpp src/app/Packages.cpp src/app/PlanWindow.cpp \
             src/app/Work.cpp \
             src/app/SpritzSync.cpp
+SRCS     += src/app/ForgeMediaWork.cpp
 LIBS     := -lbe -lpackage -lcolumnlistview -ltranslation -lz
 
 ifneq ($(HAIKU_CROSS),)
@@ -49,6 +51,8 @@ test:
 	@mkdir -p obj
 	$(CXX) -std=c++17 -Wall -pthread -Isrc/core $(CORE) tests/test_core.cpp -o obj/test_core -lz
 	./obj/test_core
+	$(CXX) -std=c++17 -Wall -Isrc/core src/core/ForgeMedia.cpp src/core/Source.cpp src/core/Json.cpp tests/test_forge_media.cpp -o obj/test_forge_media
+	./obj/test_forge_media
 
 hpkg:
 	sh packaging/build-hpkg.sh

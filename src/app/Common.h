@@ -50,6 +50,7 @@ enum {
 	// forge release): "key" (MainWindow::Key) and "hvif", or "png" (any size)
 	MSG_ENTRY_ICON = 'eicn',
 	MSG_SPRITZ = 'sprz',		// Spritz Depot's catalog (SpritzSync.h: SpritzData*)
+	MSG_FORGE_MEDIA = 'fmed',	// a forge app's screenshots (ForgeMediaWork.h)
 
 	// the forge windows
 	MSG_ADDRESS_CHANGED = 'adch',

@@ -22,6 +22,7 @@
 
 #include "Archive.h"
 #include "Common.h"
+#include "ForgeMediaWork.h"
 #include "Run.h"
 
 static std::mutex sPkgmanLock;		// one pkgman at a time
@@ -496,8 +497,10 @@ ForgeInstallThread(BMessenger target, BMessage run, Release release)
 	std::atomic<int> status{0};
 	std::atomic<bool> done{false};
 	std::thread download([&] {
-		status = Run(Curl(release.assetUrl, { "-fsSL", "--max-time", "600",
-			"-A", kUserAgent, "-o", file }), output);
+		// the package ForgeMediaThread read the icon from, if it kept it
+		status = TakeForgePackage(release, file) ? 0
+			: Run(Curl(release.assetUrl, { "-fsSL", "--max-time", "600",
+				"-A", kUserAgent, "-o", file }), output);
 		done = true;
 	});
 	while (!done) {
@@ -509,6 +512,14 @@ ForgeInstallThread(BMessenger target, BMessage run, Release release)
 		usleep(250000);
 	}
 	download.join();
+	{
+		// the whole file (at once when ForgeMediaThread had it)
+		struct stat st;
+		BMessage progress(MSG_PROGRESS);
+		progress.AddString("key", key.c_str());
+		progress.AddInt64("bytes", stat(file.c_str(), &st) == 0 ? st.st_size : 0);
+		target.SendMessage(&progress);
+	}
 
 	if (status != 0) {
 		unlink(file.c_str());
