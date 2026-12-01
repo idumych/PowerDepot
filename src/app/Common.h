@@ -49,6 +49,7 @@ enum {
 	// an entry's own icon, from elsewhere than HaikuDepotServer (Spritz Depot, a
 	// forge release): "key" (MainWindow::Key) and "hvif", or "png" (any size)
 	MSG_ENTRY_ICON = 'eicn',
+	MSG_SPRITZ = 'sprz',		// Spritz Depot's catalog (SpritzSync.h: SpritzData*)
 
 	// the forge windows
 	MSG_ADDRESS_CHANGED = 'adch',
