@@ -149,18 +149,26 @@ MergeCatalog(const std::vector<PackageRecord>& repository,
 	const std::map<std::string, HdsPackage>& hds)
 {
 	std::map<std::string, Entry> byName;
+	std::map<std::string, const PackageRecord*> chosen;		// the record each entry is from
 	for (const PackageRecord& r : repository) {
 		auto it = byName.find(r.name);
-		if (it != byName.end() && CompareVersions(r.version, it->second.available) <= 0)
-			continue;
+		if (it != byName.end()) {
+			int order = CompareVersions(r.version, it->second.available);
+			if (order < 0 || (order == 0 && r.priority >= chosen[r.name]->priority))
+				continue;
+		}
 		Entry e = FromRecord(r);
 		e.available = r.version;
 		byName[r.name] = std::move(e);
+		chosen[r.name] = &r;
 	}
 	for (const PackageRecord& r : installed) {
 		auto it = byName.find(r.name);
-		if (it == byName.end())
+		if (it == byName.end()) {
 			it = byName.emplace(r.name, FromRecord(r)).first;
+			chosen[r.name] = &r;
+		} else if (chosen[r.name]->providesApp < 0)
+			chosen[r.name] = &r;	// it knows the provides, the repository's doesn't
 		it->second.installed = r.version;
 	}
 
@@ -169,7 +177,8 @@ MergeCatalog(const std::vector<PackageRecord>& repository,
 	for (auto& [name, e] : byName) {
 		auto it = hds.find(name);
 		if (it == hds.end()) {
-			e.desktop = LooksLikeApp(name);
+			int providesApp = chosen[name]->providesApp;
+			e.desktop = providesApp < 0 ? LooksLikeApp(name) : providesApp > 0;
 		} else {
 			// HDS's texts are in the user's language
 			const HdsPackage& p = it->second;

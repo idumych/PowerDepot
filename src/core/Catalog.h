@@ -18,6 +18,10 @@ struct PackageRecord {
 	std::string repository;			// the repository's name ("HaikuPorts"), "" when installed
 	std::string repositoryIdentifier;
 	long long size = 0;				// 0 when unknown
+	int priority = 0;				// the repository's: lower is preferred, as in Haiku's
+									// solver (its default is 50)
+	int providesApp = -1;			// provides an "app:" resolvable (has an app): 1 or 0,
+									// -1 when unknown
 };
 
 struct Entry {
@@ -47,15 +51,18 @@ struct Entry {
 // the release; then the revision after the last '-'. <0, 0, >0.
 int CompareVersions(const std::string& a, const std::string& b);
 
-// Whether a package is an app when HaikuDepotServer doesn't say: not a _devel,
-// _debuginfo, _source or _doc package, not lib…, not a font or a haiku system package.
-// shortcut: guessed from the name only; reading each package's Deskbar entries would be exact.
+// Whether a package is an app by its name alone: not a _devel, _debuginfo, _source or
+// _doc package, not lib…, not a font or a haiku system package. Only for a package
+// whose provides aren't known (PackageRecord::providesApp -1) and HaikuDepotServer
+// doesn't know either: the "app:" provides say it exactly.
 bool LooksLikeApp(const std::string& name);
 
 // One entry per package name. repository: every repository's packages (the same name
-// in several repositories: the newest version wins); installed: the active packages;
-// hds: HaikuDepotServer's data by package name (may be empty). The result is sorted
-// by title, case aside.
+// in several repositories: the newest version wins; the same version, the repository
+// with the lower priority number); installed: the active packages;
+// hds: HaikuDepotServer's data by package name (may be empty). An entry is an app
+// (desktop) when HDS says so, else when its package provides an "app:" resolvable.
+// The result is sorted by title, case aside.
 std::vector<Entry> MergeCatalog(const std::vector<PackageRecord>& repository,
 	const std::vector<PackageRecord>& installed,
 	const std::map<std::string, HdsPackage>& hds);

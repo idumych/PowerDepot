@@ -647,6 +647,42 @@ TestCatalog()
 		titles.push_back(entry.title);
 	CHECK(titles == std::vector<std::string>({"apple", "libfoo", "Medo", "mytool", "zlib"}));
 
+	// the same version in two repositories: the one with the lower priority number,
+	// whatever their order or names
+	{
+		PackageRecord a = Record("tool", "1.0-1", "Alpha"), b = Record("tool", "1.0-1", "Beta");
+		a.priority = 60;
+		b.priority = 10;
+		CHECK(Find(MergeCatalog({a, b}, {}, {}), "tool")->source == "Beta");
+		CHECK(Find(MergeCatalog({b, a}, {}, {}), "tool")->source == "Beta");
+		b.priority = 60;
+		CHECK(Find(MergeCatalog({a, b}, {}, {}), "tool")->source == "Alpha");	// a tie: first
+		b.version = "0.9-1";
+		b.priority = 1;
+		CHECK(Find(MergeCatalog({a, b}, {}, {}), "tool")->source == "Alpha");	// newer wins
+	}
+
+	// apps by their "app:" provides when HaikuDepotServer doesn't know them; the name
+	// guess only without provides
+	{
+		PackageRecord bash = Record("bash", "5-1", "HaikuPorts"),
+			game = Record("libgame", "1-1", "HaikuPorts"), old = Record("oldtool", "1-1", "X");
+		bash.providesApp = 0;
+		game.providesApp = 1;
+		std::vector<Entry> c = MergeCatalog({bash, game, old}, {}, {});
+		CHECK(!Find(c, "bash")->desktop);
+		CHECK(Find(c, "libgame")->desktop);			// "lib…", but it has an app
+		CHECK(Find(c, "oldtool")->desktop);			// unknown: LooksLikeApp
+		// an installed record that knows the provides, for a repository one that doesn't
+		PackageRecord installedTool = Record("oldtool", "1-1", "");
+		installedTool.providesApp = 0;
+		CHECK(!Find(MergeCatalog({old}, {installedTool}, {}), "oldtool")->desktop);
+		// HaikuDepotServer has the last word
+		PackageRecord medo = Record("medo", "1.0.0~beta1.5-2", "HaikuPorts");
+		medo.providesApp = 0;
+		CHECK(Find(MergeCatalog({medo}, {}, hds), "medo")->desktop);
+	}
+
 	Entry forge;
 	forge.kind = Entry::ForgeApp;
 	forge.name = "zlib";
