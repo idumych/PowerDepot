@@ -46,7 +46,7 @@ enum {
 };
 
 enum { kIconColumn, kNameColumn, kSummaryColumn, kInstalledColumn, kAvailableColumn,
-	kStatusColumn, kSourceColumn };
+	kStatusColumn, kSourceColumn, kRelevanceColumn };
 
 // in the order the Status column sorts them: updates first
 enum { UpdateStatus, ErrorStatus, BusyStatus, InstalledStatus, NewerStatus,
@@ -129,6 +129,7 @@ public:
 		SetField(new BStringField(""), kAvailableColumn);
 		SetField(new StatusField(), kStatusColumn);
 		SetField(new BStringField(""), kSourceColumn);
+		SetField(new BIntegerField(0), kRelevanceColumn);
 	}
 
 	std::string fKey;
@@ -295,6 +296,10 @@ MainWindow::MainWindow()
 	fList->AddColumn(new StatusColumn("Status", Em(9)), kStatusColumn);
 	fList->AddColumn(new BStringColumn("Source", Em(7), Em(3), Em(20), B_TRUNCATE_END),
 		kSourceColumn);
+	// hidden: the search results' order (SearchRank), see UpdateSearchSort()
+	BColumn* relevance = new BIntegerColumn("Relevance", Em(5), Em(3), Em(8), B_ALIGN_RIGHT);
+	relevance->SetVisible(false);
+	fList->AddColumn(relevance, kRelevanceColumn);
 	fList->SetSortColumn(fList->ColumnAt(kNameColumn), false, true);
 	fList->SetSelectionMessage(new BMessage(MSG_SELECTED));
 	fList->SetInvocationMessage(new BMessage(MSG_INVOKE));
@@ -463,8 +468,12 @@ MainWindow::SaveSettings()
 	}
 	for (const std::string& key : fRemoved)
 		settings.AddString("removed", key.c_str());
+	// the user's column order and sorting, not the search's
 	BMessage columns;
-	fList->SaveState(&columns);
+	if (fSearching)
+		columns = fUserColumns;
+	else
+		fList->SaveState(&columns);
 	settings.AddMessage("columns", &columns);
 	settings.AddFloat("split", fSplit->ItemWeight(0));
 	settings.AddFloat("split", fSplit->ItemWeight(1));
@@ -554,6 +563,12 @@ MainWindow::SyncRow(EntryRow* row, const Entry& entry)
 	changed |= SetString(row, kInstalledColumn, entry.installed);
 	changed |= SetString(row, kAvailableColumn, entry.available);
 	changed |= SetString(row, kSourceColumn, entry.source);
+	BIntegerField* rank = static_cast<BIntegerField*>(row->GetField(kRelevanceColumn));
+	int value = SearchRank(entry, fSearch->Text());
+	if (rank->Value() != value) {
+		rank->SetValue(value);
+		changed = true;
+	}
 	StatusField* status = static_cast<StatusField*>(row->GetField(kStatusColumn));
 	int kind;
 	std::string text = StatusText(entry, kind);
@@ -627,6 +642,26 @@ MainWindow::RebuildRows()
 			fList->AddToSelection(found->second);
 		}
 	}
+}
+
+
+void
+MainWindow::UpdateSearchSort()
+{
+	// while there's search text the list is sorted by relevance (then name), so the
+	// names that match come first; the user's sorting comes back when it's cleared.
+	// A click on a column heading sorts by that column meanwhile.
+	bool searching = BString(fSearch->Text()).Trim().Length() > 0;
+	if (searching == fSearching)
+		return;
+	fSearching = searching;
+	if (searching) {
+		fUserColumns.MakeEmpty();
+		fList->SaveState(&fUserColumns);
+		fList->SetSortColumn(fList->ColumnAt(kRelevanceColumn), false, true);
+		fList->SetSortColumn(fList->ColumnAt(kNameColumn), true, true);
+	} else
+		fList->LoadState(&fUserColumns);
 }
 
 
@@ -833,6 +868,7 @@ MainWindow::Select(const std::string& key)
 			item->SetMarked(kShows[i].show == fShow);
 		UpdateCategoryMenu();
 		RebuildRows();
+		UpdateSearchSort();
 		UpdateHeader();
 		found = fRows.find(key);
 		if (found == fRows.end())
@@ -1397,6 +1433,7 @@ MainWindow::MessageReceived(BMessage* message)
 
 		case MSG_SEARCH_CHANGED:
 			RebuildRows();
+			UpdateSearchSort();
 			UpdateHeader();
 			UpdateDetail();
 			break;

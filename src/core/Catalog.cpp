@@ -273,3 +273,31 @@ Matches(const Entry& entry, Show show, const std::string& category,
 	}
 	return true;
 }
+
+
+int
+SearchRank(const Entry& entry, const std::string& query)
+{
+	std::istringstream split(Lower(query));
+	std::vector<std::string> words;
+	std::string word;
+	while (split >> word)
+		words.push_back(word);
+	if (words.empty())
+		return 0;
+	std::string text;
+	for (size_t i = 0; i < words.size(); i++)
+		text += (i > 0 ? " " : "") + words[i];
+	std::string name = Lower(entry.name), title = Lower(entry.title);
+	if (name == text || title == text)
+		return 0;
+	if (name.compare(0, text.size(), text) == 0 || title.compare(0, text.size(), text) == 0)
+		return 1;
+	if (name.find(text) != std::string::npos || title.find(text) != std::string::npos)
+		return 2;
+	for (const std::string& w : words) {
+		if (name.find(w) == std::string::npos && title.find(w) == std::string::npos)
+			return 4;
+	}
+	return 3;
+}

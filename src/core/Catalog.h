@@ -79,3 +79,9 @@ enum class Show { Featured, Apps, AllPackages, Installed, Updates };
 // description counts too when a word is 3 letters or longer).
 bool Matches(const Entry& entry, Show show, const std::string& category,
 	const std::string& query);
+
+// How well an entry that Matches() fits the search text, for sorting the results:
+// 0 the name or title is the text, 1 it starts with it, 2 it contains it, 3 it
+// contains every word, 4 the words are only in the summary or description. Case
+// aside; an empty text is 0 for everything.
+int SearchRank(const Entry& entry, const std::string& query);

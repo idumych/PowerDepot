@@ -746,6 +746,22 @@ TestMatches()
 	CHECK(!Matches(e, Show::AllPackages, "", "gl"));		// too short for the description
 	CHECK(Matches(e, Show::AllPackages, "", "ed"));			// short, but in the name
 	CHECK(!Matches(e, Show::AllPackages, "games", "medo"));
+
+	// the search's order: names and titles first ("power" found Power apps last,
+	// after findutils, jam and perl, which are "powerful")
+	Entry power, powerful, exact;
+	power.name = "powerpaint";
+	power.title = "PowerPaint";
+	powerful.name = "findutils";
+	powerful.title = "findutils";
+	powerful.description = "A powerful search tool";
+	exact.name = exact.title = "power";
+	CHECK(SearchRank(exact, "Power") == 0);
+	CHECK(SearchRank(power, "power") == 1);
+	CHECK(SearchRank(power, " paint ") == 2);
+	CHECK(SearchRank(power, "paint power") == 3);
+	CHECK(SearchRank(powerful, "power") == 4);
+	CHECK(SearchRank(powerful, "") == 0);
 }
 
 

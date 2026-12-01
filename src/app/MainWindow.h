@@ -5,6 +5,7 @@
 // actions on packages (install, update, uninstall, open).
 #pragma once
 
+#include <Message.h>
 #include <Messenger.h>
 #include <Window.h>
 
@@ -85,6 +86,7 @@ private:
 	void UpdateHeader();
 	void UpdateDetail();			// the detail view and the Package menu
 	void UpdateEntry(const std::string& key);	// its row, the header and the detail
+	void UpdateSearchSort();		// by relevance while searching
 	void ReloadInstalled();
 
 	const Entry* Selected() const;
@@ -134,6 +136,8 @@ private:
 
 	// filters
 	::Show fShow = ::Show::Apps;
+	bool fSearching = false;		// sorted by relevance, fUserColumns kept
+	BMessage fUserColumns;			// the user's column state while searching
 	std::string fCategory;
 
 	// the window
