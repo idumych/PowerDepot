@@ -78,7 +78,7 @@ Version 0.1.0, not released yet.
 | Platform | State |
 |---|---|
 | Haiku R1/beta6, x86_64 | Tested in QEMU: the catalog with HaikuDepotServer's data, search and filters, the detail view with screenshots, installing, opening and uninstalling a HaikuPorts app, the Power apps from GitHub, installing one from its release, refreshing the repositories |
-| Renku OS, x86_64 | Being tested |
+| Renku OS, x86_64 | Tested in QEMU on a Power Renku 8 image: the catalog from Renku's repositories (which HaikuDepotServer doesn't know) and HaikuPorts, taking over PowerUp's list, updating PowerUp from its GitHub release, installing, opening and uninstalling an app from a third repository |
 | Renku OS, arm64 | Not tested yet |
 
 ## Licence
