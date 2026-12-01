@@ -298,9 +298,10 @@ MainWindow::MainWindow()
 	fList->AddColumn(new BStringColumn("Source", Em(7), Em(3), Em(20), B_TRUNCATE_END),
 		kSourceColumn);
 	// hidden: the search results' order (SearchRank), see UpdateSearchSort()
-	BColumn* relevance = new BIntegerColumn("Relevance", Em(5), Em(3), Em(8), B_ALIGN_RIGHT);
-	relevance->SetVisible(false);
-	fList->AddColumn(relevance, kRelevanceColumn);
+	fList->AddColumn(new BIntegerColumn("Relevance", Em(5), Em(3), Em(8), B_ALIGN_RIGHT),
+		kRelevanceColumn);
+	// only once it's in the list: SetVisible() before AddColumn() doesn't hide it
+	fList->ColumnAt(kRelevanceColumn)->SetVisible(false);
 	fList->SetSortColumn(fList->ColumnAt(kNameColumn), false, true);
 	fList->SetSelectionMessage(new BMessage(MSG_SELECTED));
 	fList->SetInvocationMessage(new BMessage(MSG_INVOKE));
@@ -422,8 +423,11 @@ MainWindow::LoadSettings()
 	} else
 		CenterOnScreen();
 	BMessage columns;
-	if (settings.FindMessage("columns", &columns) == B_OK)
+	if (settings.FindMessage("columns", &columns) == B_OK) {
 		fList->LoadState(&columns);
+		// a saved state may show it
+		fList->ColumnAt(kRelevanceColumn)->SetVisible(false);
+	}
 	float weight;
 	for (int32 i = 0; i < 2; i++)
 		if (settings.FindFloat("split", i, &weight) == B_OK)
@@ -673,8 +677,10 @@ MainWindow::UpdateSearchSort()
 		fList->SaveState(&fUserColumns);
 		fList->SetSortColumn(fList->ColumnAt(kRelevanceColumn), false, true);
 		fList->SetSortColumn(fList->ColumnAt(kNameColumn), true, true);
-	} else
+	} else {
 		fList->LoadState(&fUserColumns);
+		fList->ColumnAt(kRelevanceColumn)->SetVisible(false);
+	}
 }
 
 
