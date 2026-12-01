@@ -12,6 +12,7 @@
 #include <ColumnTypes.h>
 #include <LayoutBuilder.h>
 #include <MessageRunner.h>
+#include <Messenger.h>
 #include <StringView.h>
 #include <TextControl.h>
 
@@ -324,7 +325,7 @@ public:
 				BMessage add(MSG_ADD);
 				add.AddString("address", fAddress->Text());
 				add.AddBool("install", fInstallNow->Value() == B_CONTROL_ON);
-				fTarget->PostMessage(&add);
+				fTarget.SendMessage(&add);
 				Quit();
 				break;
 			}
@@ -335,7 +336,7 @@ public:
 	}
 
 private:
-	BWindow* fTarget;
+	BMessenger fTarget;		// the main window, which may quit first
 	BTextControl* fAddress;
 	PreviewView* fPreview;
 	BCheckBox* fInstallNow;
@@ -511,7 +512,7 @@ public:
 				BMessage add(MSG_ADD);
 				add.AddString("address", item->fProject.source.WebUrl().c_str());
 				add.AddBool("install", fInstallNow->Value() == B_CONTROL_ON);
-				fTarget->PostMessage(&add);
+				fTarget.SendMessage(&add);
 				// stays open, to add more
 				BString text;
 				text.SetToFormat("Added %s to your apps.", item->fProject.source.Name().c_str());
@@ -562,7 +563,7 @@ private:
 		fStatus->SetText(status);
 	}
 
-	BWindow* fTarget;
+	BMessenger fTarget;		// the main window, which may quit first
 	BTextControl* fQuery;
 	BStringView* fStatus;
 	BColumnListView* fResults;
