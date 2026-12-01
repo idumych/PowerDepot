@@ -191,6 +191,34 @@ static const struct { ::Show show; const char* label; } kShows[] = {
 };
 
 
+// A forge release in a message: a check's answer, or remembered in the settings.
+static Release
+ReleaseFrom(const BMessage& message)
+{
+	Release release;
+	release.tag = message.GetString("tag", "");
+	release.page = message.GetString("page", "");
+	release.assetName = message.GetString("asset", "");
+	release.assetUrl = message.GetString("url", "");
+	release.size = message.GetInt64("size", 0);
+	SplitPackageFile(release.assetName, release.package, release.version);
+	return release;
+}
+
+
+static BMessage
+ReleaseMessage(const Release& release)
+{
+	BMessage message;
+	message.AddString("tag", release.tag.c_str());
+	message.AddString("page", release.page.c_str());
+	message.AddString("asset", release.assetName.c_str());
+	message.AddString("url", release.assetUrl.c_str());
+	message.AddInt64("size", release.size);
+	return message;
+}
+
+
 // ── The window ──
 
 MainWindow::MainWindow()
@@ -386,6 +414,12 @@ MainWindow::LoadSettings()
 	for (int32 i = 0; settings.FindString("address", i, &address) == B_OK; i++) {
 		AddForgeApp(address, false, false);
 		listed.push_back(address);
+		// the last release seen, so the app shows as it was until the check answers
+		// (GitHub allows only 60 checks an hour)
+		BMessage release;
+		ForgeApp* app = FindForge(address);
+		if (app != nullptr && settings.FindMessage("release", i, &release) == B_OK)
+			app->release = ReleaseFrom(release);
 	}
 	// the author's apps, for everyone, except the ones this user removed
 	for (int32 i = 0; settings.FindString("removed", i, &address) == B_OK; i++)
@@ -403,8 +437,11 @@ MainWindow::SaveSettings()
 {
 	BMessage settings;
 	settings.AddRect("frame", Frame());
-	for (const ForgeApp& app : fForge)
+	for (const ForgeApp& app : fForge) {
 		settings.AddString("address", app.address.c_str());
+		BMessage release = ReleaseMessage(app.release);
+		settings.AddMessage("release", &release);
+	}
 	for (const std::string& key : fRemoved)
 		settings.AddString("removed", key.c_str());
 	BMessage columns;
@@ -619,19 +656,27 @@ void
 MainWindow::UpdateHeader()
 {
 	int updates = 0, busy = 0, apps = 0;
+	const Entry* busyEntry = nullptr;
 	for (const Entry& entry : fCatalog) {
 		if (CanInstall(entry) && entry.UpdateAvailable())
 			updates++;
-		busy += Busy(entry);
+		if (Busy(entry)) {
+			busy++;
+			busyEntry = &entry;
+		}
 		apps += Matches(entry, ::Show::Apps, "", "");
 	}
 
 	BString title;
 	if (!fPackagesLoaded)
 		title = "Loading packages" B_UTF8_ELLIPSIS;
-	else if (busy > 0)
-		title.SetToFormat(busy == 1 ? "Working on %d package" B_UTF8_ELLIPSIS
-			: "Working on %d packages" B_UTF8_ELLIPSIS, busy);
+	else if (busy == 1) {
+		const std::string& text = fActions[Key(*busyEntry)].text;
+		const char* verb = text.compare(0, 12, "Uninstalling") == 0 ? "Uninstalling"
+			: text.compare(0, 8, "Updating") == 0 ? "Updating" : "Installing";
+		title.SetToFormat("%s %s" B_UTF8_ELLIPSIS, verb, busyEntry->title.c_str());
+	} else if (busy > 1)
+		title.SetToFormat("Working on %d packages" B_UTF8_ELLIPSIS, busy);
 	else if (updates == 0)
 		title = "Everything is up to date";
 	else if (updates == 1)
@@ -793,7 +838,7 @@ MainWindow::CanInstall(const Entry& entry) const
 	if (entry.kind == Entry::ForgeApp) {
 		for (const ForgeApp& app : fForge)
 			if (app.address == entry.address)
-				return !app.checking && !app.release.tag.empty();
+				return !app.checking && app.error.empty() && !app.release.tag.empty();
 		return false;
 	}
 	return !entry.available.empty();
@@ -1288,16 +1333,10 @@ MainWindow::MessageReceived(BMessage* message)
 			if (app != nullptr) {
 				app->checking = false;
 				app->error = message->GetString("error", "");
-				Release release;
-				if (app->error.empty()) {
-					release.tag = message->GetString("tag", "");
-					release.page = message->GetString("page", "");
-					release.assetName = message->GetString("asset", "");
-					release.assetUrl = message->GetString("url", "");
-					release.size = message->GetInt64("size", 0);
-					SplitPackageFile(release.assetName, release.package, release.version);
-				}
-				app->release = release;	// nothing to install from an old check
+				// a failed check keeps the release seen before, for its name and
+				// version, but nothing is installed from it (CanInstall)
+				if (app->error.empty())
+					app->release = ReleaseFrom(*message);
 				std::string address = app->address;
 				bool install = app->installAfterCheck;
 				app->installAfterCheck = false;

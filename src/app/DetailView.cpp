@@ -307,6 +307,10 @@ DetailView::Set(const Entry* entry, const DetailState& state)
 	fTitle->SetText(entry->title.c_str());
 	fSummary->SetText(entry->summary.c_str());
 	fStars->Set(entry->rating, entry->ratingCount);
+	if (entry->rating < 0 && !fStars->IsHidden())
+		fStars->Hide();
+	else if (entry->rating >= 0 && fStars->IsHidden())
+		fStars->Show();
 
 	std::string info;
 	auto add = [&](const std::string& part) {
