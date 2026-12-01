@@ -11,6 +11,7 @@
 #include <TextView.h>
 #include <TranslationUtils.h>
 
+#include <algorithm>
 #include <thread>
 #include <math.h>
 #include <stdio.h>
@@ -287,6 +288,7 @@ DetailView::Set(const Entry* entry, const DetailState& state)
 {
 	if (entry == nullptr) {
 		fName.clear();
+		fDescriptionText.clear();
 		fIcon->Set(nullptr, "");
 		fTitle->SetText("Select a package to see more about it.");
 		fSummary->SetText("");
@@ -301,7 +303,13 @@ DetailView::Set(const Entry* entry, const DetailState& state)
 		return;
 	}
 
-	bool same = entry->name == fName;
+	// the same package with the same text and pictures: keep the scroll position and
+	// the screenshot shown (Set() runs on every progress update too); new data from
+	// HaikuDepotServer for it counts as a change
+	bool same = entry->name == fName && entry->description == fDescriptionText
+		&& entry->screenshots.size() == fScreenshots.size()
+		&& std::equal(fScreenshots.begin(), fScreenshots.end(), entry->screenshots.begin(),
+			[](const HdsScreenshot& a, const HdsScreenshot& b) { return a.code == b.code; });
 	fName = entry->name;
 	fIcon->Set(state.icon, entry->title);
 	fTitle->SetText(entry->title.c_str());
@@ -340,7 +348,8 @@ DetailView::Set(const Entry* entry, const DetailState& state)
 	fOpen->SetEnabled(state.canOpen);
 	fPage->SetEnabled(true);
 
-	if (!same || fDescription->TextLength() == 0) {
+	if (!same) {
+		fDescriptionText = entry->description;
 		fDescription->SetText(entry->description.c_str());
 		fDescription->ScrollToOffset(0);
 		fScreenshots = entry->screenshots;

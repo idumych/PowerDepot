@@ -63,6 +63,7 @@ private:
 	BStringView* fShotLabel;
 
 	std::string fName;			// the entry shown
+	std::string fDescriptionText;	// its description, as shown
 	std::vector<HdsScreenshot> fScreenshots;
 	size_t fShotIndex = 0;
 	std::map<std::string, BBitmap*> fShotCache;	// by code
