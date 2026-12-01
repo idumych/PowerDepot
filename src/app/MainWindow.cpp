@@ -515,36 +515,11 @@ MainWindow::ForgeEntries() const
 		entry.size = app.release.size;
 		entry.desktop = true;
 		entry.summary = app.source.path + " on " + entry.source;
-		// what HaikuDepotServer knows about the same package
-		auto hds = fHds.find(entry.name);
-		if (hds != fHds.end()) {
-			const HdsPackage& p = hds->second;
-			if (!p.title.empty())
-				entry.title = p.title;
-			if (!p.summary.empty())
-				entry.summary = p.summary;
-			entry.description = p.description;
-			entry.categories = p.categories;
-			entry.screenshots = p.screenshots;
-			entry.rating = p.rating;
-			entry.ratingCount = p.ratingCount;
-			entry.hdsKnown = true;
-		}
+		// HaikuDepotServer's data and the package's own texts come from MergeForgeApps,
+		// only when the package by this name is this project
 		auto installed = fInstalled.find(entry.name);
 		if (installed != fInstalled.end())
 			entry.installed = installed->second.version.ToString().String();
-		if (!entry.hdsKnown && !entry.installed.empty()) {
-			// the installed package's own texts, rather than "owner/project on GitHub"
-			for (const PackageRecord& record : fInstalledRecords) {
-				if (record.name != entry.name)
-					continue;
-				if (!record.summary.empty())
-					entry.summary = record.summary;
-				if (entry.description.empty())
-					entry.description = record.description;
-				break;
-			}
-		}
 		entries.push_back(entry);
 	}
 	return entries;
@@ -804,6 +779,10 @@ MainWindow::UpdateDetail()
 		} else if (action != fActions.end() && !action->second.error.empty()) {
 			state.status = action->second.error;
 			state.error = true;
+		} else if (const Entry* holder = NameHolder(*entry)) {
+			state.status = "To install this, first uninstall " + holder->title + " "
+				+ holder->installed + (holder->source.empty() ? "" : " from " + holder->source)
+				+ ": it has the same package name.";
 		}
 		state.canInstall = CanInstall(*entry)
 			&& (entry->installed.empty() || entry->UpdateAvailable());
@@ -919,10 +898,26 @@ MainWindow::AppUpdate(const Entry& entry) const
 }
 
 
+/*!	The entry of another project whose package by the same name is installed, or
+	nullptr. Only one package per name can be installed, and pkgman won't swap one
+	project's for another's without asking about a "vendor change", so that one has
+	to be uninstalled first.
+*/
+const Entry*
+MainWindow::NameHolder(const Entry& entry) const
+{
+	std::string key = Key(entry);
+	for (const Entry& other : fCatalog)
+		if (other.name == entry.name && !other.installed.empty() && Key(other) != key)
+			return &other;
+	return nullptr;
+}
+
+
 bool
 MainWindow::CanInstall(const Entry& entry) const
 {
-	if (Busy(entry))
+	if (Busy(entry) || NameHolder(entry) != nullptr)
 		return false;
 	if (entry.kind == Entry::ForgeApp) {
 		for (const ForgeApp& app : fForge)

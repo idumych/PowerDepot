@@ -52,6 +52,10 @@ Record(const BPackageInfo& info)
 			break;
 		}
 	}
+	// to tell a forge app from another project with the same package name
+	for (const BStringList* list : { &info.URLList(), &info.SourceURLList() })
+		for (int32 i = 0; i < list->CountStrings(); i++)
+			record.urls.push_back(list->StringAt(i).String());
 	return record;
 }
 

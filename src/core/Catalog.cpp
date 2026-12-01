@@ -1,4 +1,5 @@
 #include "Catalog.h"
+#include "Source.h"
 
 #include <algorithm>
 #include <cctype>
@@ -139,6 +140,7 @@ FromRecord(const PackageRecord& r)
 	e.description = r.description;
 	e.source = r.repository;
 	e.size = r.size;
+	e.urls = r.urls;
 	return e;
 }
 
@@ -170,6 +172,7 @@ MergeCatalog(const std::vector<PackageRecord>& repository,
 		} else if (chosen[r.name]->providesApp < 0)
 			chosen[r.name] = &r;	// it knows the provides, the repository's doesn't
 		it->second.installed = r.version;
+		it->second.installedUrls = r.urls;
 	}
 
 	std::vector<Entry> entries;
@@ -205,24 +208,79 @@ MergeCatalog(const std::vector<PackageRecord>& repository,
 }
 
 
+static bool
+AnySameProject(const std::vector<std::string>& urls, const std::string& address)
+{
+	for (const std::string& url : urls)
+		if (SameProject(url, address))
+			return true;
+	return false;
+}
+
+
+static bool
+ShareUrl(const std::vector<std::string>& a, const std::vector<std::string>& b)
+{
+	for (const std::string& url : a)
+		if (std::find(b.begin(), b.end(), url) != b.end())
+			return true;
+	return false;
+}
+
+
 void
 MergeForgeApps(std::vector<Entry>& catalog, const std::vector<Entry>& forgeApps)
 {
 	for (const Entry& app : forgeApps) {
+		Entry entry = app;
+		entry.kind = Entry::ForgeApp;
 		auto it = std::find_if(catalog.begin(), catalog.end(), [&](const Entry& e) {
 			return e.kind == Entry::ForgeApp && e.address == app.address;
 		});
-		if (it == catalog.end() && !app.name.empty()) {
-			it = std::find_if(catalog.begin(), catalog.end(), [&](const Entry& e) {
+		if (it != catalog.end()) {
+			*it = std::move(entry);
+			continue;
+		}
+		auto named = app.name.empty() ? catalog.end()
+			: std::find_if(catalog.begin(), catalog.end(), [&](const Entry& e) {
 				return e.kind == Entry::RepositoryPackage && e.name == app.name;
 			});
-		}
-		Entry entry = app;
-		entry.kind = Entry::ForgeApp;
-		if (it != catalog.end())
-			*it = std::move(entry);
-		else
+		if (named == catalog.end()) {
 			catalog.push_back(std::move(entry));
+			continue;
+		}
+		Entry& other = *named;
+		// installed but in no repository: that's the forge app's package
+		bool same = other.available.empty() || AnySameProject(other.urls, app.address);
+		if (same) {
+			// the package's own words (or HaikuDepotServer's) beat "owner/repo on GitHub"
+			if (!other.summary.empty())
+				entry.summary = other.summary;
+			if (entry.description.empty())
+				entry.description = other.description;
+			if (other.hdsKnown) {
+				if (!other.title.empty())
+					entry.title = other.title;
+				entry.categories = other.categories;
+				entry.screenshots = other.screenshots;
+				entry.rating = other.rating;
+				entry.ratingCount = other.ratingCount;
+				entry.prominence = std::min(entry.prominence, other.prominence);
+				entry.hdsKnown = true;
+			}
+			other = std::move(entry);
+			continue;
+		}
+		// two projects, one package name: the installed package is one of them
+		if (!other.installed.empty()) {
+			bool repositorys = !AnySameProject(other.installedUrls, app.address)
+				&& ShareUrl(other.installedUrls, other.urls);
+			if (repositorys)
+				entry.installed.clear();
+			else
+				other.installed.clear();
+		}
+		catalog.push_back(std::move(entry));
 	}
 	SortByTitle(catalog);
 }

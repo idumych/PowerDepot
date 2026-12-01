@@ -694,6 +694,10 @@ TestCatalog()
 	other.name = "powermix";
 	other.title = "PowerMix";
 	other.address = "https://github.com/idumych/powermix";
+	// zlib's repository package says it's that project, so the forge app takes it over
+	for (Entry& e : catalog)
+		if (e.name == "zlib")
+			e.urls = {"https://github.com/madler/zlib"};
 	MergeForgeApps(catalog, {forge, other});
 	CHECK(catalog.size() == 6);
 	zlib = Find(catalog, "zlib");
@@ -703,6 +707,108 @@ TestCatalog()
 	MergeForgeApps(catalog, {forge});
 	CHECK(catalog.size() == 6 && Find(catalog, "zlib")->available == "1.5");
 	CHECK(catalog[4].title == "PowerMix" && catalog.back().title == "Zlib from GitHub");
+}
+
+
+static void
+TestForgeSameName()
+{
+	CHECK(SameProject("https://github.com/idumych/PowerPaint", "https://github.com/idumych/powerpaint"));
+	CHECK(SameProject("http://www.github.com/idumych/powerpaint.git/", "https://github.com/idumych/PowerPaint"));
+	CHECK(SameProject("https://github.com/idumych/powerpaint/releases", "https://github.com/idumych/powerpaint"));
+	CHECK(!SameProject("https://github.com/idumych/powerpaint2", "https://github.com/idumych/powerpaint"));
+	CHECK(!SameProject("https://www.gnu.org/software/hello/", "http://192.168.1.10:8765/test/hello"));
+	CHECK(!SameProject("https://github.com", "https://github.com"));
+	CHECK(!SameProject("https://github.com/idumych", "https://github.com/idumych"));
+
+	std::map<std::string, HdsPackage> hds;
+	HdsPackage gnu;
+	gnu.name = "hello";
+	gnu.title = "GNU Hello";
+	gnu.summary = "An advanced \"Hello world!\" program";
+	gnu.description = "The GNU Hello program produces a familiar, friendly greeting.";
+	gnu.rating = 4;
+	gnu.ratingCount = 3;
+	gnu.screenshots = {{"abc", 100, 80}};
+	hds["hello"] = gnu;
+	HdsPackage paint;
+	paint.name = "powerpaint";
+	paint.title = "PowerPaint";
+	paint.summary = "Paint program";
+	paint.screenshots = {{"def", 100, 80}};
+	hds["powerpaint"] = paint;
+
+	PackageRecord gnuRecord;
+	gnuRecord.name = "hello";
+	gnuRecord.version = "2.12.2-1";
+	gnuRecord.repository = "HaikuPorts";
+	gnuRecord.urls = {"https://www.gnu.org/software/hello/"};
+	PackageRecord paintRecord;
+	paintRecord.name = "powerpaint";
+	paintRecord.version = "0.1.0-1";
+	paintRecord.repository = "HaikuPorts";
+	paintRecord.urls = {"https://github.com/idumych/PowerPaint"};
+	PackageRecord powerup;			// installed from its release, in no repository
+	powerup.name = "powerup";
+	powerup.version = "0.3.0-1";
+	powerup.summary = "Installs and updates apps from their releases";
+	powerup.urls = {"https://github.com/idumych/powerup"};
+
+	auto forgeApp = [](const char* name, const char* address, const char* installed) {
+		Entry e;
+		e.kind = Entry::ForgeApp;
+		e.name = e.title = name;
+		e.source = "Forgejo";
+		e.address = address;
+		e.available = "1.0.1-1";
+		e.installed = installed;
+		e.summary = "owner/project on Forgejo";
+		return e;
+	};
+	auto find = [](const std::vector<Entry>& c, const char* name, Entry::Kind kind) {
+		const Entry* found = nullptr;
+		for (const Entry& e : c)
+			if (e.name == name && e.kind == kind)
+				found = &e;
+		return found;
+	};
+
+	// another project named hello, installed from the forge (the package has no URLs)
+	PackageRecord forgeHello;
+	forgeHello.name = "hello";
+	forgeHello.version = "1.0.0-1";
+	std::vector<Entry> c = MergeCatalog({gnuRecord}, {forgeHello}, hds);
+	MergeForgeApps(c, {forgeApp("hello", "http://192.168.1.10:8765/test/hello", "1.0.0-1")});
+	const Entry* repo = find(c, "hello", Entry::RepositoryPackage);
+	const Entry* app = find(c, "hello", Entry::ForgeApp);
+	CHECK(c.size() == 2 && repo != nullptr && app != nullptr);
+	CHECK(app->installed == "1.0.0-1" && repo->installed.empty());
+	CHECK(!app->hdsKnown && app->screenshots.empty() && app->rating < 0
+		&& app->summary == "owner/project on Forgejo" && app->description.empty());
+	CHECK(repo->title == "GNU Hello" && repo->hdsKnown);
+
+	// GNU Hello installed from HaikuPorts: its URLs are the repository package's
+	PackageRecord gnuInstalled = gnuRecord;
+	gnuInstalled.repository = "";
+	c = MergeCatalog({gnuRecord}, {gnuInstalled}, hds);
+	MergeForgeApps(c, {forgeApp("hello", "http://192.168.1.10:8765/test/hello", "2.12.2-1")});
+	repo = find(c, "hello", Entry::RepositoryPackage);
+	app = find(c, "hello", Entry::ForgeApp);
+	CHECK(repo != nullptr && app != nullptr);
+	CHECK(repo->installed == "2.12.2-1" && app->installed.empty());
+
+	// the same project in a repository: one entry, the forge app's, with HDS's data
+	c = MergeCatalog({paintRecord}, {}, hds);
+	MergeForgeApps(c, {forgeApp("powerpaint", "https://github.com/idumych/powerpaint", "")});
+	CHECK(c.size() == 1 && c[0].kind == Entry::ForgeApp && c[0].hdsKnown
+		&& c[0].title == "PowerPaint" && c[0].screenshots.size() == 1
+		&& c[0].summary == "Paint program");
+
+	// installed, in no repository: the forge app takes it over with the package's words
+	c = MergeCatalog({}, {powerup}, hds);
+	MergeForgeApps(c, {forgeApp("powerup", "https://github.com/idumych/powerup", "0.3.0-1")});
+	CHECK(c.size() == 1 && c[0].kind == Entry::ForgeApp && c[0].installed == "0.3.0-1"
+		&& c[0].summary == "Installs and updates apps from their releases");
 }
 
 
@@ -781,6 +887,7 @@ main()
 	TestVersions();
 	TestLooksLikeApp();
 	TestCatalog();
+	TestForgeSameName();
 	TestMatches();
 	printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
 	return failures != 0;

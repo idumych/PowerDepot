@@ -107,6 +107,7 @@ private:
 	void MaybeNotify();			// once, when the launch's data is in
 
 	bool CanInstall(const Entry& entry) const;
+	const Entry* NameHolder(const Entry& entry) const;
 	bool AppUpdate(const Entry& entry) const;
 	bool Busy(const Entry& entry) const;
 	const AppInfo* App(const Entry& entry);

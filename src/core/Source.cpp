@@ -283,3 +283,35 @@ ProjectPackageName(const std::string& project)
 			name += tolower((unsigned char)c);
 	return name;
 }
+
+
+// "https://www.GitHub.com/Owner/Repo.git/" -> "github.com/owner/repo"
+static std::string
+ProjectKey(const std::string& url)
+{
+	std::string key = url;
+	size_t scheme = key.find("://");
+	if (scheme != std::string::npos)
+		key.erase(0, scheme + 3);
+	for (char& c : key)
+		c = tolower((unsigned char)c);
+	if (key.compare(0, 4, "www.") == 0)
+		key.erase(0, 4);
+	while (!key.empty() && key.back() == '/')
+		key.pop_back();
+	if (key.size() > 4 && key.compare(key.size() - 4, 4, ".git") == 0)
+		key.resize(key.size() - 4);
+	return key;
+}
+
+
+bool
+SameProject(const std::string& url, const std::string& address)
+{
+	std::string u = ProjectKey(url), a = ProjectKey(address);
+	// a project is at least host/owner/name: a bare host must not match every project on it
+	if (a.empty() || std::count(a.begin(), a.end(), '/') < 2)
+		return false;
+	return u == a || (u.size() > a.size() && u.compare(0, a.size(), a) == 0
+		&& (u[a.size()] == '/' || u[a.size()] == '#' || u[a.size()] == '?'));
+}

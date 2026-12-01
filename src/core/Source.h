@@ -68,3 +68,9 @@ bool SplitPackageFile(const std::string& file, std::string& package, std::string
 // The package name a project's release is expected to have before one was seen: the
 // project's name in lower case without '-' ("power-theme" -> "powertheme").
 std::string ProjectPackageName(const std::string& project);
+
+// True when url (a package's homepage or source URL) is the project at address, or a page
+// inside it (…/releases): the same host and path, with the scheme, "www.", case, a
+// trailing '/' and ".git" aside. Tells a forge app from a repository package that only
+// shares its package name.
+bool SameProject(const std::string& url, const std::string& address);

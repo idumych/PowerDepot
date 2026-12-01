@@ -22,6 +22,7 @@ struct PackageRecord {
 									// solver (its default is 50)
 	int providesApp = -1;			// provides an "app:" resolvable (has an app): 1 or 0,
 									// -1 when unknown
+	std::vector<std::string> urls;	// its homepage and source URLs, from its package info
 };
 
 struct Entry {
@@ -42,6 +43,8 @@ struct Entry {
 	bool desktop = false;			// an app, not a library or a tool
 	bool hdsKnown = false;			// HaikuDepotServer had data for it
 	int prominence = 1000;
+	std::vector<std::string> urls;			// the repository package's URLs
+	std::vector<std::string> installedUrls;	// the installed package's URLs
 
 	bool UpdateAvailable() const;	// installed and older than available
 };
@@ -67,9 +70,15 @@ std::vector<Entry> MergeCatalog(const std::vector<PackageRecord>& repository,
 	const std::vector<PackageRecord>& installed,
 	const std::map<std::string, HdsPackage>& hds);
 
-// Adds or replaces the forge apps (kind ForgeApp, matched by address; a forge app
-// whose package name is also a repository package replaces that entry, since the user
-// asked for that project) and keeps catalog sorted by title.
+// Adds or replaces the forge apps (kind ForgeApp, matched by address) and keeps catalog
+// sorted by title. A forge app takes over the entry with its package name only when it's
+// the same project: an installed package no repository has, or a repository package one
+// of whose URLs is the forge project (SameProject); it then keeps that entry's texts and
+// HaikuDepotServer data when it has none of its own. Another project that only shares
+// the package name keeps its own entry, and the installed package (there is one per name)
+// counts for the entry it belongs to: the repository's when the installed package shares
+// a URL with it and isn't the forge project, else the forge app's. The caller fills each
+// forge app's installed version by package name.
 void MergeForgeApps(std::vector<Entry>& catalog, const std::vector<Entry>& forgeApps);
 
 enum class Show { Featured, Apps, AllPackages, Installed, Updates };
