@@ -298,7 +298,7 @@ Scaled(BBitmap* bitmap, float size)
 	scaled->Lock();
 	memset(scaled->Bits(), 0, scaled->BitsLength());
 	view->SetDrawingMode(B_OP_ALPHA);
-	view->SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
+	view->SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_COMPOSITE);
 	view->DrawBitmap(bitmap, bitmap->Bounds(), scaled->Bounds(), B_FILTER_BITMAP_BILINEAR);
 	view->Sync();
 	scaled->Unlock();

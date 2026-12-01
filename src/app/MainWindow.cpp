@@ -352,6 +352,7 @@ MainWindow::MainWindow()
 	for (ForgeApp& app : fForge)
 		Check(app);
 	std::thread(PackagesThread, BMessenger(this), false, true).detach();
+	std::thread(SpritzThread, BMessenger(this)).detach();
 }
 
 
@@ -530,6 +531,7 @@ void
 MainWindow::Merge()
 {
 	fCatalog = MergeCatalog(fRepository, fInstalledRecords, fHds);
+	fSpritz.Apply(fCatalog, fRepository, BMessenger(this));
 	MergeForgeApps(fCatalog, ForgeEntries());
 	fIndex.clear();
 	for (size_t i = 0; i < fCatalog.size(); i++)
@@ -1438,6 +1440,7 @@ MainWindow::MessageReceived(BMessage* message)
 			for (ForgeApp& app : fForge)
 				Check(app);
 			std::thread(PackagesThread, BMessenger(this), true, true).detach();
+			std::thread(SpritzThread, BMessenger(this)).detach();
 			Merge();
 			break;
 
@@ -1622,6 +1625,11 @@ MainWindow::MessageReceived(BMessage* message)
 			MaybeNotify();
 			break;
 		}
+
+		case MSG_SPRITZ:
+			if (fSpritz.Receive(message))
+				Merge();
+			break;
 
 		case MSG_REFRESHED:
 		{

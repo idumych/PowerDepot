@@ -12,10 +12,12 @@ PRIVATE  := /boot/system/develop/headers/private
 override CXXFLAGS += -std=c++17 -Wall -Wno-multichar -Isrc/core -Isrc/app
 CORE     := src/core/Archive.cpp src/core/Catalog.cpp src/core/Defaults.cpp src/core/Hds.cpp \
             src/core/Json.cpp src/core/Run.cpp src/core/Search.cpp \
-            src/core/Source.cpp
+            src/core/Source.cpp \
+            src/core/Spritz.cpp
 SRCS     := $(CORE) src/app/App.cpp src/app/Common.cpp src/app/DetailView.cpp \
             src/app/ForgeWindows.cpp src/app/MainWindow.cpp src/app/Packages.cpp src/app/PlanWindow.cpp \
-            src/app/Work.cpp
+            src/app/Work.cpp \
+            src/app/SpritzSync.cpp
 LIBS     := -lbe -lpackage -lcolumnlistview -ltranslation -lz
 
 ifneq ($(HAIKU_CROSS),)

@@ -16,6 +16,7 @@
 #include "Catalog.h"
 #include "Packages.h"
 #include "Source.h"
+#include "SpritzSync.h"
 
 class BBitmap;
 class BButton;
@@ -136,6 +137,7 @@ private:
 	// icons from elsewhere than HaikuDepotServer, by Key(): preferred to HDS's by name
 	std::map<std::string, HdsIcon> fEntryIcons;
 	std::map<std::string, AppInfo> fApps;
+	SpritzState fSpritz;			// Spritz Depot's catalog and the icons sent from it
 
 	// filters
 	::Show fShow = ::Show::Apps;

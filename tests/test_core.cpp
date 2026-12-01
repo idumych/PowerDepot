@@ -7,6 +7,7 @@
 #include "Run.h"
 #include "Search.h"
 #include "Source.h"
+#include "Spritz.h"
 
 #include <algorithm>
 #include <chrono>
@@ -874,6 +875,153 @@ TestMatches()
 }
 
 
+static std::string
+ReadFixture(const char* name)
+{
+	std::string path = std::string("tests/fixture/") + name, text;
+	FILE* file = fopen(path.c_str(), "rb");
+	if (file == nullptr)
+		return text;
+	char buffer[4096];
+	size_t n;
+	while ((n = fread(buffer, 1, sizeof(buffer), file)) > 0)
+		text.append(buffer, n);
+	fclose(file);
+	return text;
+}
+
+
+static void
+TestSpritz()
+{
+	CHECK(SafeSpritzId("io.github.idumych.power-theme_2"));
+	CHECK(!SafeSpritzId("") && !SafeSpritzId(".hidden") && !SafeSpritzId("a..b"));
+	CHECK(!SafeSpritzId("a/b") && !SafeSpritzId("..%2Fetc") && !SafeSpritzId(std::string(129, 'a')));
+	CHECK(SafeWebUrl("https://example.org/a.png") && SafeWebUrl("http://example.org/"));
+	CHECK(!SafeWebUrl("file:///etc/passwd") && !SafeWebUrl("https://") && !SafeWebUrl("ftp://x/y"));
+	CHECK(!SafeWebUrl("https://a/b c") && !SafeWebUrl("https://a/\"x") && !SafeWebUrl("https://a/\nb"));
+
+	// the repository page: app ids and their package files
+	std::map<std::string, std::string> packages;
+	CHECK(ReadSpritzListing(ReadFixture("spritz-repo.html"), packages));
+	CHECK(packages.size() == 4);
+	CHECK(packages["io.github.clasqm.backslash-n"] == "backslash_n");
+	CHECK(packages["io.github.idumych.folio"] == "folio");
+	CHECK(packages["com.ablyssx74.rakarrack-haiku"] == "rakarrack_0.6.1");
+	CHECK(packages["org.example.later"] == "later");
+	CHECK(packages.count("org.example.nofile") == 0);	// not the next app's file
+	CHECK(packages.count("org.example.notapackage") == 0);
+	packages.clear();
+	CHECK(!ReadSpritzListing("<html>nothing</html>", packages));
+
+	std::string name, identifier;
+	ReadSpritzRepoInfo("name\t\t\tspritz-depot-x86_64\nvendor\t\"Spritz Depot\"\n"
+		"identifier\t\t\"e1ed6cac-63de-418d-ab36-01e452336d75\"\r\n", name, identifier);
+	CHECK(name == "spritz-depot-x86_64");
+	CHECK(identifier == "e1ed6cac-63de-418d-ab36-01e452336d75");
+
+	// a cichéto
+	SpritzApp folio;
+	std::string error;
+	CHECK(ReadSpritzCicheto(ReadFixture("spritz-cicheto.json"), folio, error));
+	CHECK(folio.id == "io.github.idumych.folio" && folio.name == "Folio");
+	CHECK(folio.summary.find("OneNote-style") == 0);
+	CHECK(folio.description.find("\n\n") != std::string::npos);
+	CHECK(folio.homepage == "https://github.com/idumych/folio");
+	CHECK(folio.project == "https://github.com/idumych/folio");
+	CHECK(folio.icon == "https://raw.githubusercontent.com/idumych/folio/main/packaging/appimage/icon.png");
+	CHECK(folio.categories.size() == 1 && folio.categories[0] == "productivity");
+	CHECK(folio.screenshots.size() == 4);
+	SpritzApp bad;
+	CHECK(!ReadSpritzCicheto("{\"id\": \"../x\", \"name\": \"X\"}", bad, error));
+	CHECK(!ReadSpritzCicheto("{\"id\": \"a.b\"}", bad, error));
+	CHECK(!ReadSpritzCicheto("[1]", bad, error));
+	CHECK(ReadSpritzCicheto(R"({"id": "a.b", "name": "B", "icon": "file:///etc/passwd",
+		"homepage": "javascript:x", "categories": ["games", "System and Utilities"],
+		"screenshots": ["https://x/1.png", "data:image/png;base64,AA"],
+		"channels": {"stable": {"source": "github-latest", "repo": "../../x"}}})", bad, error));
+	CHECK(bad.icon.empty() && bad.homepage.empty() && bad.project.empty());
+	CHECK(bad.categories.size() == 1 && bad.screenshots.size() == 1);
+	CHECK(ReadSpritzCicheto("{\"id\": \"a.b\", \"name\": \"" + std::string(300, 'n') + "\"}",
+		bad, error) && bad.name.size() == 100);
+
+	CHECK(LooksLikeBitmapImage(std::string("\x89PNG\r\n\x1a\n\0\0", 10)));
+	CHECK(LooksLikeBitmapImage("\xff\xd8\xff\xe0"));
+	CHECK(!LooksLikeBitmapImage("<svg xmlns=") && !LooksLikeBitmapImage(""));
+
+	// applying it: to Spritz Depot's packages, and to the same project elsewhere
+	SpritzCatalog spritz;
+	spritz.repositoryIdentifier = "e1ed6cac";
+	spritz.apps["folio"] = folio;
+	SpritzApp vlc;
+	vlc.id = "io.github.idumych.vlcreborn";
+	vlc.name = "VLC Reborn";
+	vlc.homepage = "https://github.com/idumych/vlc-reborn";
+	vlc.screenshots = { "https://x/vlc.png" };
+	spritz.apps["vlc"] = vlc;
+	SpritzApp jack;
+	jack.name = "JACK for Renku";
+	jack.project = "https://github.com/rations/jack";
+	spritz.apps["jack"] = jack;
+
+	std::vector<PackageRecord> repository(4);
+	repository[0].name = "folio";
+	repository[0].version = "0.1.5-1";
+	repository[0].summary = "notebooks";
+	repository[0].description = "Folio is a native notebook app in the spirit of OneNote:\n\t"
+		"notebooks, sections and pages";	// shorter, though not in bytes
+	repository[0].description += std::string(folio.description.size(), '\t');
+	repository[0].repository = "Spritz";	// renamed: known by its identifier
+	repository[0].repositoryIdentifier = "e1ed6cac";
+	repository[1].name = "vlc";
+	repository[1].version = "3.0.21-1";
+	repository[1].description = "the HaikuPorts VLC";
+	repository[1].repository = "HaikuPorts";
+	repository[1].urls = { "https://www.videolan.org" };
+	repository[2].name = "jack";
+	repository[2].version = "1.9.23-9";
+	repository[2].repository = "Renku";
+	repository[2].urls = { "https://github.com/rations/jack/releases" };
+	repository[3].name = "unrelated";
+	repository[3].version = "1-1";
+	repository[3].repository = "Renku";
+	std::map<std::string, HdsPackage> hds;
+	hds["vlc"].title = "VLC media player";
+	hds["vlc"].screenshots = { { "hds-vlc", 640, 480 } };
+	std::vector<Entry> catalog = MergeCatalog(repository, {}, hds);
+	std::set<std::string> applied = ApplySpritz(catalog, spritz, repository);
+	CHECK(applied.size() == 2 && applied.count("folio") && applied.count("jack"));
+	for (const Entry& e : catalog) {
+		if (e.name == "folio") {
+			CHECK(e.title == "Folio" && e.summary == folio.summary);
+			CHECK(e.description == folio.description);
+			CHECK(e.categories == folio.categories);
+			CHECK(e.screenshots.size() == 4 && e.screenshots[0].code == folio.screenshots[0]);
+		} else if (e.name == "vlc") {
+			// HaikuPorts' VLC is another project than VLC Reborn
+			CHECK(e.title == "VLC media player" && e.screenshots[0].code == "hds-vlc");
+		} else if (e.name == "jack") {
+			CHECK(e.title == "JACK for Renku");	// HDS doesn't know it, same project
+		} else
+			CHECK(e.title == "unrelated");
+	}
+
+	// Spritz Depot's own vlc, newer than HaikuPorts': Spritz's data, not HDS's
+	repository.push_back(repository[1]);
+	repository.back().version = "3.0.23-6";
+	repository.back().repository = "spritz-depot-x86_64";
+	repository.back().repositoryIdentifier = "";
+	catalog = MergeCatalog(repository, {}, hds);
+	applied = ApplySpritz(catalog, spritz, repository);
+	CHECK(applied.count("vlc") == 1);
+	for (const Entry& e : catalog)
+		if (e.name == "vlc")
+			CHECK(e.title == "VLC Reborn" && e.screenshots.size() == 1
+				&& e.screenshots[0].code == "https://x/vlc.png" && e.rating < 0);
+	CHECK(ApplySpritz(catalog, SpritzCatalog(), repository).empty());
+}
+
+
 int
 main()
 {
@@ -892,6 +1040,7 @@ main()
 	TestCatalog();
 	TestForgeSameName();
 	TestMatches();
+	TestSpritz();
 	printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
 	return failures != 0;
 }

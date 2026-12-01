@@ -50,12 +50,16 @@ removed, from `~/config/settings/PowerUp`.
 | Packages, versions, what's installed | the package kit: the repositories `pkgman` is set up with |
 | Titles, descriptions, icons, screenshots, ratings, categories | HaikuDepotServer's public data, the files HaikuDepot downloads, kept in `~/config/cache/PowerDepot` and fetched again once a day |
 | Apps from forges | the GitHub, GitLab and Forgejo/Gitea release APIs |
+| Titles, descriptions, icons, screenshots and categories of [Spritz Depot](https://spritzdepot.desktoponfire.com)'s packages | Spritz Depot's repository page and its apps' cichétos, kept in `~/config/cache/PowerDepot/spritz` and fetched again once a day |
 
 HaikuDepotServer only knows the repositories it lists (HaikuPorts, BeSly, FatElk and a
 few more). Packages from other repositories, Renku's own for example, show with the
 package kit's name, summary and description, the package's own icon once it's
 installed, and no screenshots or ratings; Power Depot guesses from their names which
-of them are apps.
+of them are apps. Spritz Depot's repository (`spritz-depot-x86_64` on Renku) is the
+exception: its packages get their texts, icons, screenshots and categories from Spritz
+Depot itself. A package from another repository gets them only when HaikuDepotServer
+doesn't know it and its homepage is the same project.
 
 ## Needs
 
