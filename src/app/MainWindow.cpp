@@ -634,6 +634,11 @@ MainWindow::RebuildRows()
 			fList->AddToSelection(found->second);
 		}
 	}
+	// BColumnListView scrolls what's on screen with CopyBits as rows come and go;
+	// while the window is busy (loading) those copies have left one row drawn over
+	// the others, so paint the whole list from its rows again
+	for (int32 i = 0; i < fList->CountChildren(); i++)
+		fList->ChildAt(i)->Invalidate();
 }
 
 
