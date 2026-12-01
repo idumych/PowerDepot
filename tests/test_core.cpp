@@ -189,6 +189,67 @@ TestRun()
 		== "nothing provides haiku>=r1~beta6_hrev60072_1284 needed by powerdesk-0.1.0-1");
 	CHECK(PkgmanReason("first\nthe last line\n\n") == "the last line");
 	CHECK(PkgmanReason("").empty());
+	// Renku: stderr's "***" line arrived before the buffered prompt on stdout
+	CHECK(PkgmanReason("The following changes will be made:\n  in system:\n"
+		"    install package commandscheduler-1.0-1 from repository HaikuPorts\n"
+		"*** Failed to download package commandscheduler: Interrupted system call\n"
+		"Continue? [yes/no] (yes) : yes\n")
+		== "Failed to download package commandscheduler: Interrupted system call");
+	CHECK(PkgmanReason("  100% repochecksum-1 [65 bytes]\n"
+		"*** Failed to find a match for \"nosuchpkgxyz\": Name not found\n"
+		"Validating checksum for HaikuPorts...done.\n")
+		== "Failed to find a match for \"nosuchpkgxyz\": Name not found");
+	CHECK(PkgmanReason("a\nerror: disk full\nlast\n") == "error: disk full");
+
+	// Run() with standard input, as pkgman's prompt is answered
+	CHECK(Run({"sh", "-c", "read a; echo got $a"}, out, "n\n") == 0 && out == "got n\n");
+}
+
+
+static void
+TestPkgmanPlan()
+{
+	// captured from pkgman on Haiku R1/beta6 (answered "n")
+	std::vector<PkgmanChange> c;
+	CHECK(ReadPkgmanPlan("  100% repochecksum-1 [65 bytes]\n"
+		"Validating checksum for Haiku...done.\n"
+		"  100% repochecksum-1 [64 bytes]\n"
+		"Validating checksum for HaikuPorts...done.\n"
+		"The following changes will be made:\n"
+		"  in system:\n"
+		"    install package 2048-1.1.1-1 from repository HaikuPorts\n"
+		"Continue? [yes/no] (yes) : ", c));
+	CHECK(c.size() == 1 && c[0].kind == PkgmanChange::Install && c[0].package == "2048"
+		&& c[0].version == "1.1.1-1" && c[0].from == "repository HaikuPorts"
+		&& c[0].location == "system");
+
+	CHECK(ReadPkgmanPlan("The following changes will be made:\n"
+		"  in system:\n"
+		"    uninstall package git-2.54.0-1\n"
+		"    uninstall package webpositive-r1~beta6_hrev59866_79-1\n"
+		"    uninstall package mesa_swpipe-22.0.5-3\n"
+		"    uninstall package zstd-1.5.6-2\n"
+		"Continue? [yes/no] (yes) : ", c));
+	CHECK(c.size() == 4 && c[1].kind == PkgmanChange::Uninstall
+		&& c[1].package == "webpositive" && c[1].version == "r1~beta6_hrev59866_79-1"
+		&& c[3].package == "zstd" && c[3].from.empty());
+
+	CHECK(ReadPkgmanPlan("The following changes will be made:\n"
+		"  in system:\n"
+		"    install package mypaint_brushes-2.0.2-1 from repository HaikuPorts\n"
+		"    upgrade package xz_utils-5.8.3-1 to 5.8.4-1 from repository HaikuPorts\n"
+		"  in home:\n"
+		"    upgrade package hello-1.0.1-1 to 1.0.0-1 from local file\n"
+		"Continue? [yes/no] (yes) : ", c));
+	CHECK(c.size() == 3 && c[1].kind == PkgmanChange::Upgrade && c[1].package == "xz_utils"
+		&& c[1].version == "5.8.3-1" && c[1].newVersion == "5.8.4-1"
+		&& c[2].from == "local file" && c[2].location == "home");
+
+	CHECK(ReadPkgmanPlan("  100% repochecksum-1 [64 bytes]\n"
+		"bash-5.3.015-1 from repository system is already installed.\n"
+		"Nothing to do.\n"
+		"Validating checksum for HaikuPorts...done.\n", c) && c.empty());
+	CHECK(!ReadPkgmanPlan("*** Failed to find a match for \"yatzy\": Name not found\n", c));
 }
 
 
@@ -660,6 +721,7 @@ main()
 	TestAssets();
 	TestRelease();
 	TestRun();
+	TestPkgmanPlan();
 	TestSearch();
 	TestDefaults();
 	TestArchive();

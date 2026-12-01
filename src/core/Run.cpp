@@ -1,5 +1,6 @@
 #include "Run.h"
 
+#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
@@ -7,8 +8,8 @@
 #include <unistd.h>
 
 
-int
-Run(const std::vector<std::string>& argv, std::string& output)
+static int
+RunWith(const std::vector<std::string>& argv, std::string& output, const std::string* input)
 {
 	output.clear();
 	if (argv.empty())
@@ -23,10 +24,20 @@ Run(const std::vector<std::string>& argv, std::string& output)
 	int fds[2];
 	if (pipe2(fds, O_CLOEXEC) != 0)
 		return -1;
+	int in[2] = { -1, -1 };
+	if (input != nullptr && pipe2(in, O_CLOEXEC) != 0) {
+		close(fds[0]);
+		close(fds[1]);
+		return -1;
+	}
 	pid_t pid = fork();
 	if (pid < 0) {
 		close(fds[0]);
 		close(fds[1]);
+		if (input != nullptr) {
+			close(in[0]);
+			close(in[1]);
+		}
 		return -1;
 	}
 	if (pid == 0) {
@@ -34,10 +45,30 @@ Run(const std::vector<std::string>& argv, std::string& output)
 		dup2(fds[1], 2);
 		close(fds[0]);
 		close(fds[1]);
+		if (input != nullptr) {
+			dup2(in[0], 0);
+			close(in[0]);
+			close(in[1]);
+		}
 		execvp(args[0], args.data());
 		_exit(127);
 	}
 	close(fds[1]);
+	if (input != nullptr) {
+		// short (an answer to a prompt): fits in the pipe, so writing it before
+		// reading the output can't block
+		close(in[0]);
+		size_t done = 0;
+		while (done < input->size()) {
+			ssize_t n = write(in[1], input->data() + done, input->size() - done);
+			if (n < 0 && errno == EINTR)
+				continue;
+			if (n <= 0)
+				break;
+			done += n;
+		}
+		close(in[1]);
+	}
 	char buffer[4096];
 	ssize_t n;
 	while ((n = read(fds[0], buffer, sizeof(buffer))) != 0) {
@@ -59,6 +90,20 @@ Run(const std::vector<std::string>& argv, std::string& output)
 
 
 int
+Run(const std::vector<std::string>& argv, std::string& output)
+{
+	return RunWith(argv, output, nullptr);
+}
+
+
+int
+Run(const std::vector<std::string>& argv, std::string& output, const std::string& input)
+{
+	return RunWith(argv, output, &input);
+}
+
+
+int
 TakeHttpCode(std::string& output)
 {
 	size_t nl = output.rfind('\n');
@@ -67,6 +112,42 @@ TakeHttpCode(std::string& output)
 		return 0;
 	output.resize(nl == std::string::npos ? 0 : nl);
 	return atoi(last.c_str());
+}
+
+
+static std::string
+Trimmed(const std::string& text)
+{
+	size_t start = text.find_first_not_of(" \t\r");
+	if (start == std::string::npos)
+		return "";
+	size_t end = text.find_last_not_of(" \t\r");
+	return text.substr(start, end - start + 1);
+}
+
+
+static std::vector<std::string>
+Lines(const std::string& text)
+{
+	std::vector<std::string> lines;
+	size_t start = 0;
+	while (start < text.size()) {
+		size_t end = text.find('\n', start);
+		if (end == std::string::npos)
+			end = text.size();
+		lines.push_back(text.substr(start, end - start));
+		start = end + 1;
+	}
+	return lines;
+}
+
+
+static bool
+ContainsWord(std::string line, const char* word)
+{
+	for (char& c : line)
+		c = tolower((unsigned char)c);
+	return line.find(word) != std::string::npos;
 }
 
 
@@ -81,9 +162,88 @@ PkgmanReason(const std::string& output)
 		if (colon != std::string::npos && colon < end)
 			return output.substr(colon + 2, end == std::string::npos ? end : end - colon - 2);
 	}
-	std::string text = output;
-	while (!text.empty() && text.back() == '\n')
-		text.pop_back();
-	size_t nl = text.rfind('\n');
-	return nl == std::string::npos ? text : text.substr(nl + 1);
+	std::vector<std::string> lines = Lines(output);
+	// "*** Failed to download package …": stderr, which can come before the
+	// buffered prompt on stdout, so it isn't always the last line
+	for (const std::string& line : lines) {
+		if (line.compare(0, 3, "***") == 0)
+			return Trimmed(line.substr(line.find_first_not_of('*')));
+	}
+	for (const std::string& line : lines) {
+		if (ContainsWord(line, "error") || ContainsWord(line, "failed"))
+			return Trimmed(line);
+	}
+	for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
+		std::string line = Trimmed(*it);
+		if (!line.empty())
+			return line;
+	}
+	return "";
+}
+
+
+// "xz_utils-5.8.3-1" -> "xz_utils", "5.8.3-1": a package name has no '-'
+static void
+SplitNameVersion(const std::string& text, std::string& name, std::string& version)
+{
+	size_t dash = text.find('-');
+	name = text.substr(0, dash);
+	version = dash == std::string::npos ? "" : text.substr(dash + 1);
+}
+
+
+bool
+ReadPkgmanPlan(const std::string& output, std::vector<PkgmanChange>& changes)
+{
+	changes.clear();
+	std::vector<std::string> lines = Lines(output);
+	bool inPlan = false, found = false;
+	std::string location;
+	for (const std::string& raw : lines) {
+		std::string line = Trimmed(raw);
+		if (line == "Nothing to do.")
+			found = true;
+		if (line == "The following changes will be made:") {
+			inPlan = found = true;
+			continue;
+		}
+		if (!inPlan)
+			continue;
+		// "in system:", "in home:"
+		if (line.compare(0, 3, "in ") == 0 && !line.empty() && line.back() == ':') {
+			location = line.substr(3, line.size() - 4);
+			continue;
+		}
+		PkgmanChange change;
+		change.location = location;
+		std::string rest;
+		if (line.compare(0, 18, "uninstall package ") == 0) {
+			change.kind = PkgmanChange::Uninstall;
+			rest = line.substr(18);
+		} else if (line.compare(0, 16, "install package ") == 0) {
+			change.kind = PkgmanChange::Install;
+			rest = line.substr(16);
+		} else if (line.compare(0, 16, "upgrade package ") == 0) {
+			change.kind = PkgmanChange::Upgrade;
+			rest = line.substr(16);
+		} else {
+			// "Continue? [yes/no]", or whatever follows the plan
+			inPlan = false;
+			continue;
+		}
+		// "NAME-VERSION[ to NEWVERSION][ from WHERE]"
+		size_t from = rest.find(" from ");
+		if (from != std::string::npos) {
+			change.from = rest.substr(from + 6);
+			rest.resize(from);
+		}
+		size_t to = rest.find(" to ");
+		if (to != std::string::npos) {
+			change.newVersion = rest.substr(to + 4);
+			rest.resize(to);
+		}
+		SplitNameVersion(rest, change.package, change.version);
+		changes.push_back(change);
+	}
+	return found;
 }
