@@ -1,16 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
 <defs>
-<linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="0" y1="25" x2="0" y2="58"><stop offset="0" stop-color="rgb(236, 190, 120)"/><stop offset="1" stop-color="rgb(200, 144, 74)"/></linearGradient>
-<linearGradient id="g3" gradientUnits="userSpaceOnUse" x1="0" y1="25" x2="0" y2="58"><stop offset="0" stop-color="rgb(178, 118, 56)"/><stop offset="1" stop-color="rgb(138, 86, 36)"/></linearGradient>
-<linearGradient id="g6" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="40"><stop offset="0" stop-color="rgb(168, 240, 84)"/><stop offset="1" stop-color="rgb(44, 158, 44)"/></linearGradient>
+<linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="62"><stop offset="0" stop-color="rgb(236, 190, 120)"/><stop offset="1" stop-color="rgb(200, 144, 74)"/></linearGradient>
+<linearGradient id="g3" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="62"><stop offset="0" stop-color="rgb(178, 118, 56)"/><stop offset="1" stop-color="rgb(138, 86, 36)"/></linearGradient>
+<linearGradient id="g6" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="30"><stop offset="0" stop-color="rgb(168, 240, 84)"/><stop offset="1" stop-color="rgb(44, 158, 44)"/></linearGradient>
 </defs>
-<polygon points="54.00,25.00 60.00,28.00 60.00,49.00 36.00,61.00 30.00,58.00 54.00,46.00" fill="rgb(60, 30, 90)" fill-opacity="0.27"/>
-<polygon points="4.40,24.01 30.00,11.21 55.60,24.01 55.60,46.99 30.00,59.79 4.40,46.99" fill="rgb(30, 20, 8)" fill-opacity="1.00"/>
-<polygon points="6.00,25.00 30.00,13.00 54.00,25.00 30.00,37.00" fill="rgb(112, 72, 34)" fill-opacity="1.00"/>
-<polygon points="30.00,-0.80 50.78,20.60 38.60,20.60 38.60,41.60 21.40,41.60 21.40,20.60 9.22,20.60" fill="rgb(10, 40, 6)" fill-opacity="1.00"/>
-<polygon points="30.00,1.50 47.00,19.00 37.00,19.00 37.00,40.00 23.00,40.00 23.00,19.00 13.00,19.00" fill="url(#g6)" fill-opacity="1.00"/>
-<polygon points="5.20,23.71 30.00,36.11 54.80,23.71 54.80,46.49 30.00,58.89 5.20,46.49" fill="rgb(30, 20, 8)" fill-opacity="1.00"/>
-<polygon points="6.00,25.00 30.00,37.00 30.00,58.00 6.00,46.00" fill="url(#g2)" fill-opacity="1.00"/>
-<polygon points="30.00,37.00 54.00,25.00 54.00,46.00 30.00,58.00" fill="url(#g3)" fill-opacity="1.00"/>
-<polygon points="6.00,25.00 30.00,37.00 30.00,38.60 6.00,26.60" fill="rgb(255, 236, 196)" fill-opacity="0.78"/>
+<polygon points="56.00,47.00 62.00,50.00 62.00,54.00 32.00,63.00 30.00,62.00" fill="rgb(60, 30, 90)" fill-opacity="0.27"/>
+<polygon points="3.60,30.63 30.00,17.43 56.40,30.63 56.40,49.37 30.00,62.57 3.60,49.37" fill="rgb(30, 20, 8)" fill-opacity="1.00"/>
+<polygon points="5.00,31.50 30.00,19.00 55.00,31.50 30.00,44.00" fill="rgb(236, 196, 130)" fill-opacity="1.00"/>
+<polygon points="5.00,31.50 30.00,44.00 30.00,61.00 5.00,48.50" fill="url(#g2)" fill-opacity="1.00"/>
+<polygon points="30.00,44.00 55.00,31.50 55.00,48.50 30.00,61.00" fill="url(#g3)" fill-opacity="1.00"/>
+<polygon points="16.00,37.00 41.00,24.50 44.00,26.00 19.00,38.50" fill="rgb(214, 170, 104)" fill-opacity="0.86"/>
+<polygon points="10.60,22.63 25.00,15.43 39.40,22.63 39.40,35.37 25.00,42.57 10.60,35.37" fill="rgb(30, 20, 8)" fill-opacity="1.00"/>
+<polygon points="12.00,23.50 25.00,17.00 38.00,23.50 25.00,30.00" fill="rgb(250, 214, 150)" fill-opacity="1.00"/>
+<polygon points="12.00,23.50 25.00,30.00 25.00,41.00 12.00,34.50" fill="url(#g2)" fill-opacity="1.00"/>
+<polygon points="25.00,30.00 38.00,23.50 38.00,34.50 25.00,41.00" fill="url(#g3)" fill-opacity="1.00"/>
+<polygon points="17.00,26.00 30.00,19.50 33.00,21.00 20.00,27.50" fill="rgb(214, 170, 104)" fill-opacity="0.86"/>
+<polygon points="40.20,-0.60 51.80,-0.60 51.80,14.40 59.62,14.40 46.00,29.38 32.38,14.40 40.20,14.40" fill="rgb(10, 40, 6)" fill-opacity="1.00"/>
+<polygon points="41.80,1.00 50.20,1.00 50.20,16.00 56.00,16.00 46.00,27.00 36.00,16.00 41.80,16.00" fill="url(#g6)" fill-opacity="1.00"/>
 </svg>

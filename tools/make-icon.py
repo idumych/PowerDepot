@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""make-icon.py — writes PowerUp's vector icon (HVIF) as an .rdef resource.
+"""make-icon.py — writes Power Depot's vector icon (HVIF) as an .rdef resource.
 
 From the beos-app-platforms skill's scripts/make-hvif-icon.py: Haiku has no
 host-side HVIF tool, so this encodes the flat icon format directly (Haiku's
-src/libs/icon/flat_icon/FlatIconFormat.h). build() is PowerUp's design on a
-64x64 grid: an open cardboard box in BeOS isometric with a bold green arrow
-rising out of it ("power up").
+src/libs/icon/flat_icon/FlatIconFormat.h). build() is Power Depot's design on a
+64x64 grid: two stacked cardboard boxes in BeOS isometric (a depot) with
+PowerUp's bold green arrow pointing down into them (install).
 
     python3 tools/make-icon.py res/icon.rdef [res/icon-preview.svg]
 
-then replace the vector_icon resource at the end of PowerUp.rdef with the
+then replace the vector_icon resource at the end of PowerDepot.rdef with the
 contents of res/icon.rdef.
 """
 import math
@@ -96,46 +96,62 @@ def offset(points, d):
     return out
 
 
-# The box, BeOS isometric (floor edges at 2:1), seen from the front corner.
-BACK, LEFT, FRONT, RIGHT = (30, 13), (6, 25), (30, 37), (54, 25)
-H = 21
-LEFT_B, FRONT_B, RIGHT_B = (6, 25 + H), (30, 37 + H), (54, 25 + H)
+# BeOS isometric (floor edges at 2:1), seen from the front corner. A box is given
+# by its front bottom corner, its half width a (each side) and its height h.
+def box(fx, fy, a, h):
+    top = {"front": (fx, fy - h), "left": (fx - a, fy - h - a / 2),
+           "right": (fx + a, fy - h - a / 2), "back": (fx, fy - h - a)}
+    bottom = {"front": (fx, fy), "left": (fx - a, fy - a / 2),
+              "right": (fx + a, fy - a / 2)}
+    return top, bottom
 
 
-def arrow():
-    cx = 30
-    return [(cx, 1.5), (cx + 17, 19), (cx + 7, 19), (cx + 7, 40),
-            (cx - 7, 40), (cx - 7, 19), (cx - 17, 19)]
+def box_shapes(fx, fy, a, h, lid):
+    t, b = box(fx, fy, a, h)
+    outline = [t["left"], t["back"], t["right"], b["right"], b["front"], b["left"]]
+    return [
+        (0, offset(outline, 1.4)),
+        (lid, [t["left"], t["back"], t["right"], t["front"]]),
+        (2, [t["left"], t["front"], b["front"], b["left"]]),
+        (3, [t["front"], t["right"], b["right"], b["front"]]),
+        # tape across the lid and down the front
+        (8, [((t["left"][0] + t["front"][0]) / 2 - 1.5, (t["left"][1] + t["front"][1]) / 2 - 0.75),
+             ((t["back"][0] + t["right"][0]) / 2 - 1.5, (t["back"][1] + t["right"][1]) / 2 - 0.75),
+             ((t["back"][0] + t["right"][0]) / 2 + 1.5, (t["back"][1] + t["right"][1]) / 2 + 0.75),
+             ((t["left"][0] + t["front"][0]) / 2 + 1.5, (t["left"][1] + t["front"][1]) / 2 + 0.75)]),
+    ]
+
+
+def arrow(cx, top, bottom, half):
+    """A bold arrow pointing down, its tip at bottom."""
+    head = bottom - half * 1.1
+    stem = half * 0.42
+    return [(cx - stem, top), (cx + stem, top), (cx + stem, head), (cx + half, head),
+            (cx, bottom), (cx - half, head), (cx - stem, head)]
 
 
 def build():
     styles = [
         solid(30, 20, 8),                                   # 0 outline
-        solid(112, 72, 34),                                 # 1 inside of the box
+        solid(236, 196, 130),                               # 1 lid
         vertical_gradient((236, 190, 120, 255),
-                          (200, 144, 74, 255), 25, 58),     # 2 left (front) face
+                          (200, 144, 74, 255), 20, 62),     # 2 left (front) face
         vertical_gradient((178, 118, 56, 255),
-                          (138, 86, 36, 255), 25, 58),      # 3 right face, darkest
+                          (138, 86, 36, 255), 20, 62),      # 3 right face, darkest
         solid(60, 30, 90, 70),                              # 4 shadow
         solid(10, 40, 6),                                   # 5 arrow outline
         vertical_gradient((168, 240, 84, 255),
-                          (44, 158, 44, 255), 2, 40),       # 6 arrow
-        solid(255, 236, 196, 200),                          # 7 rim highlight
+                          (44, 158, 44, 255), 0, 30),       # 6 arrow
+        solid(250, 214, 150),                               # 7 small lid
+        solid(214, 170, 104, 220),                          # 8 tape
     ]
-    box = [LEFT, BACK, RIGHT, RIGHT_B, FRONT_B, LEFT_B]
     shapes = []  # (style, points), painted in order
-    # Shadow falls straight to the right of the box.
-    shapes.append((4, [RIGHT, (60, 28), (60, 49), (36, 61), FRONT_B, RIGHT_B]))
-    shapes.append((0, offset(box, 1.6)))
-    shapes.append((1, [LEFT, BACK, RIGHT, FRONT]))
-    # The arrow rises out of the open box; the faces cover its foot.
-    shapes.append((5, offset(arrow(), 1.6)))
-    shapes.append((6, arrow()))
-    shapes.append((0, offset([LEFT, FRONT, RIGHT, RIGHT_B, FRONT_B, LEFT_B],
-                             0.8)))
-    shapes.append((2, [LEFT, FRONT, FRONT_B, LEFT_B]))
-    shapes.append((3, [FRONT, RIGHT, RIGHT_B, FRONT_B]))
-    shapes.append((7, [LEFT, FRONT, (30, 38.6), (6, 26.6)]))
+    shapes.append((4, [(56, 47), (62, 50), (62, 54), (32, 63), (30, 62)]))
+    shapes += box_shapes(30, 61, 25, 17, 1)                 # the big box
+    shapes += box_shapes(25, 41, 13, 11, 7)                 # a small one on it
+    a = arrow(46, 1, 27, 10)
+    shapes.append((5, offset(a, 1.6)))
+    shapes.append((6, a))
     return styles, shapes
 
 
