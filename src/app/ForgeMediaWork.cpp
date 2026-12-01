@@ -28,6 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "Catalog.h"
 #include "Common.h"
 #include "ForgeMedia.h"
 #include "Packages.h"
@@ -347,7 +348,7 @@ SendIcon(BMessenger& target, const std::string& address, const std::string& hvif
 
 
 static bool
-InstalledVersion(const Release& release)
+InstalledAtLeast(const Release& release)
 {
 	// read at most once a minute: it reads every installed package's info
 	static std::mutex sInstalledLock;
@@ -358,9 +359,10 @@ InstalledVersion(const Release& release)
 		sInstalled = InstalledPackages();
 		sRead = time(nullptr);
 	}
+	// that version or a newer one (built locally, say): its own icon shows
 	auto installed = sInstalled.find(release.package);
-	return installed != sInstalled.end()
-		&& release.version == installed->second.version.ToString().String();
+	return installed != sInstalled.end() && CompareVersions(
+		installed->second.version.ToString().String(), release.version) >= 0;
 }
 
 
@@ -386,7 +388,7 @@ UpdateIcon(BMessenger& target, const std::string& address, const Release& releas
 	}
 	if (!online || release.size > kMaxPackageSize || sStopping)
 		return false;
-	if (InstalledVersion(release))
+	if (InstalledAtLeast(release))
 		return false;		// the installed package's icon shows
 	{
 		std::lock_guard<std::mutex> lock(sLock);

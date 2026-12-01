@@ -18,9 +18,9 @@
 // Sends what's cached for the forge app at address: MSG_ENTRY_ICON ("key" address,
 // "hvif") for release's icon, MSG_FORGE_MEDIA ("address") when its screenshots are
 // first known. With online (after a successful check), it also reads the README
-// when its cached copy is a day old, and, unless the release's version is
-// installed, downloads the release's package (https only unless the forge is http,
-// at most 32 MB) to read the app's icon from it, once per release.
+// when its cached copy is a day old, and, unless the release's version (or a newer
+// one) is installed, downloads the release's package (https only unless the forge
+// is http, at most 32 MB) to read the app's icon from it, once per release.
 void ForgeMediaThread(BMessenger target, std::string address, Source source,
 	Release release, bool online);
 
