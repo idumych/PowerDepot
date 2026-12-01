@@ -143,6 +143,9 @@ DrawLetterTile(BView* view, BRect box, const std::string& name)
 void
 OpenUrl(const std::string& url)
 {
+	// addresses come from the network: only web pages
+	if (url.compare(0, 8, "https://") != 0 && url.compare(0, 7, "http://") != 0)
+		return;
 	std::string mime = "application/x-vnd.Be.URL." + url.substr(0, url.find(':'));
 	char* argv[] = { const_cast<char*>(url.c_str()) };
 	be_roster->Launch(mime.c_str(), 1, argv);

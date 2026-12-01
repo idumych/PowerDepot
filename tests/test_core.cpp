@@ -130,6 +130,24 @@ TestRelease()
 	CHECK(!ReadRelease(Source::GitHub, "<html>", "x86_64", r, e));
 	CHECK(!ReadRelease(Source::Forgejo, R"({"tag_name": "1", "assets": [{"name": "p-1-1-x86_64.hpkg",
 		"browser_download_url": "file:///etc/passwd"}]})", "x86_64", r, e));
+
+	// http only from a forge that is itself on http (the test fixture)
+	const char* plain = R"({"tag_name": "1", "html_url": "http://10.0.0.2:8765/t/p/releases/tag/1",
+		"assets": [{"name": "p-1-1-x86_64.hpkg",
+		"browser_download_url": "http://10.0.0.2:8765/t/p/releases/download/1/p-1-1-x86_64.hpkg"}]})";
+	CHECK(!ReadRelease(Source::Forgejo, plain, "x86_64", r, e) && e.find("http") != std::string::npos);
+	CHECK(ReadRelease(Source::Forgejo, plain, "x86_64", r, e, "", true));
+	CHECK(r.page == "http://10.0.0.2:8765/t/p/releases/tag/1");
+
+	// a release page that isn't a web address isn't kept
+	const char* odd = R"j({"tag_name": "1", "html_url": "javascript:alert(1)",
+		"assets": [{"name": "p-1-1-x86_64.hpkg",
+		"browser_download_url": "https://example.org/p-1-1-x86_64.hpkg"}]})j";
+	CHECK(ReadRelease(Source::GitHub, odd, "x86_64", r, e) && r.page.empty());
+	const char* file = R"({"tag_name": "1", "html_url": "file:///boot/home/x",
+		"assets": [{"name": "p-1-1-x86_64.hpkg",
+		"browser_download_url": "https://example.org/p-1-1-x86_64.hpkg"}]})";
+	CHECK(ReadRelease(Source::GitHub, file, "x86_64", r, e) && r.page.empty());
 }
 
 
@@ -448,6 +466,9 @@ TestHds()
 		== "https://depot.haiku-os.org/__pkg/all-haikuports_x86_64-en.json.gz");
 	CHECK(HdsScreenshotUrl("abc", 320, 240)
 		== "https://depot.haiku-os.org/__pkgscreenshot/abc.png?tw=320&th=240");
+	// the code comes from the server: encoded, so it can't add to the query or path
+	CHECK(HdsScreenshotUrl("a/b?c&d", 320, 240)
+		== "https://depot.haiku-os.org/__pkgscreenshot/a%2Fb%3Fc%26d.png?tw=320&th=240");
 }
 
 

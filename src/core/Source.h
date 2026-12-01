@@ -43,9 +43,12 @@ struct Release {
 };
 
 // Reads a forge's "latest release" JSON and picks the package for arch (and,
-// among several, the one named like project).
+// among several, the one named like project). The package's address must be https,
+// or http when allowHttp (a forge that is itself served over http, as the test
+// fixture is). A release page that isn't a web address is left empty.
 bool ReadRelease(Source::Kind kind, const std::string& json, const std::string& arch,
-	Release& out, std::string& error, const std::string& project = "");
+	Release& out, std::string& error, const std::string& project = "",
+	bool allowHttp = false);
 
 // Index of the .hpkg to install for arch among a release's file names, or -1.
 // Prefers NAME-…-ARCH.hpkg over NAME-…-any.hpkg, and a package named like project

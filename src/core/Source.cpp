@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 
 
 static bool
@@ -205,9 +206,16 @@ PickAsset(const std::vector<std::string>& names, const std::string& arch,
 }
 
 
+static bool
+StartsWith(const std::string& text, const char* prefix)
+{
+	return text.compare(0, strlen(prefix), prefix) == 0;
+}
+
+
 bool
 ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
-	Release& out, std::string& error, const std::string& project)
+	Release& out, std::string& error, const std::string& project, bool allowHttp)
 {
 	Json json;
 	if (!ParseJson(text, json) || json.type != Json::Object) {
@@ -246,10 +254,17 @@ ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
 		return false;
 	}
 	const std::string& url = urls[i];
-	if (url.compare(0, 8, "https://") != 0 && url.compare(0, 7, "http://") != 0) {
+	if (StartsWith(url, "http://") && !allowHttp) {
+		error = "The package's download address isn't secure (http).";
+		return false;
+	}
+	if (!StartsWith(url, "https://") && !StartsWith(url, "http://")) {
 		error = "The package's download address isn't a web address.";
 		return false;
 	}
+	// opened in the browser: only a web address
+	if (!StartsWith(r.page, "https://") && !StartsWith(r.page, "http://"))
+		r.page.clear();
 	r.assetName = names[i];
 	r.assetUrl = url;
 	r.size = sizes[i];

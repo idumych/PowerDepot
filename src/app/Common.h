@@ -88,5 +88,5 @@ BBitmap* GenericIcon();
 // PowerUp's tile with a name's first letter, for apps without an icon.
 void DrawLetterTile(BView* view, BRect box, const std::string& name);
 
-// Opens a web address in the preferred browser.
+// Opens a web address (http or https, nothing else) in the preferred browser.
 void OpenUrl(const std::string& url);

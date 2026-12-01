@@ -1104,7 +1104,11 @@ MainWindow::OpenPage(const Entry& entry)
 	if (entry.kind == Entry::ForgeApp) {
 		ForgeApp* app = FindForge(entry.address);
 		if (app != nullptr) {
-			OpenUrl(app->release.page.empty() ? app->source.WebUrl() : app->release.page);
+			// the release page when it's a web page (a remembered one may predate the
+			// check in ReadRelease), else the project's
+			const std::string& page = app->release.page;
+			bool web = page.compare(0, 8, "https://") == 0 || page.compare(0, 7, "http://") == 0;
+			OpenUrl(web ? page : app->source.WebUrl());
 			return;
 		}
 	}

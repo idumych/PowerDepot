@@ -36,11 +36,26 @@ Host(const std::string& url)
 }
 
 
+// curl's command line for url: no globbing ("-g": [] and {} in an address from the
+// network stay as they are), and an https address only goes to https addresses,
+// redirects included. options go before the address.
+static std::vector<std::string>
+Curl(const std::string& url, std::vector<std::string> options)
+{
+	std::vector<std::string> argv = { "curl", "-g" };
+	argv.insert(argv.end(), options.begin(), options.end());
+	if (url.compare(0, 8, "https://") == 0)
+		argv.insert(argv.end(), { "--proto", "=https", "--proto-redir", "=https" });
+	argv.push_back(url);
+	return argv;
+}
+
+
 int
 Fetch(const std::string& url, const char* seconds, std::string& body, std::string& error)
 {
-	int status = Run({"curl", "-sSL", "--max-time", seconds, "-A", kUserAgent,
-		"-H", "Accept: application/json", "-w", "\n%{http_code}", url}, body);
+	int status = Run(Curl(url, { "-sSL", "--max-time", seconds, "-A", kUserAgent,
+		"-H", "Accept: application/json", "-w", "\n%{http_code}" }), body);
 	if (status == -1) {
 		error = "curl is missing (pkgman install curl).";
 		return 0;
@@ -61,8 +76,8 @@ Download(const std::string& url, const std::string& file, const char* seconds,
 	std::string& error)
 {
 	std::string temp = file + ".tmp", output;
-	int status = Run({"curl", "-fsSL", "--max-time", seconds, "-A", kUserAgent,
-		"-o", temp, url}, output);
+	int status = Run(Curl(url, { "-fsSL", "--max-time", seconds, "-A", kUserAgent,
+		"-o", temp }), output);
 	if (status != 0) {
 		unlink(temp.c_str());
 		error = status == -1 ? "curl is missing" : "could not reach " + Host(url);
@@ -310,7 +325,8 @@ CheckThread(BMessenger target, std::string address, Source source)
 		else if (code != 200)
 			error = "The server refused (try again later).";
 		else
-			ReadRelease(source.kind, output, POWERUP_ARCH, release, error, source.Name());
+			ReadRelease(source.kind, output, POWERUP_ARCH, release, error, source.Name(),
+				source.base.compare(0, 7, "http://") == 0);
 	}
 	if (error.empty()) {
 		reply.AddString("tag", release.tag.c_str());
@@ -373,8 +389,8 @@ ForgeInstallThread(BMessenger target, std::string key, Release release)
 	std::atomic<int> status{0};
 	std::atomic<bool> done{false};
 	std::thread download([&] {
-		status = Run({"curl", "-fsSL", "--max-time", "600", "-A", kUserAgent,
-			"-o", file, release.assetUrl}, output);
+		status = Run(Curl(release.assetUrl, { "-fsSL", "--max-time", "600",
+			"-A", kUserAgent, "-o", file }), output);
 		done = true;
 	});
 	while (!done) {

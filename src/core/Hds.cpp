@@ -3,6 +3,7 @@
 #include "Archive.h"
 #include "Catalog.h"
 #include "Json.h"
+#include "Search.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -166,7 +167,7 @@ HdsPackagesUrl(const std::string& sourceCode, const std::string& language)
 std::string
 HdsScreenshotUrl(const std::string& code, int width, int height)
 {
-	return std::string(kHdsBaseUrl) + "/__pkgscreenshot/" + code + ".png?tw="
+	return std::string(kHdsBaseUrl) + "/__pkgscreenshot/" + UrlEncode(code) + ".png?tw="
 		+ std::to_string(width) + "&th=" + std::to_string(height);
 }
 
