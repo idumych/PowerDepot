@@ -1,0 +1,418 @@
+// Copyright 2026, Ian Dumych.
+// SPDX-License-Identifier: MIT
+
+#include "Work.h"
+
+#include <Message.h>
+
+#include <algorithm>
+#include <atomic>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <thread>
+#include <ctype.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "Archive.h"
+#include "Common.h"
+#include "Run.h"
+
+static std::mutex sPkgmanLock;		// one pkgman at a time
+
+// shortcut: English only; HaikuDepotServer has the descriptions in other languages too
+static const char* kLanguage = "en";
+
+
+static std::string
+Host(const std::string& url)
+{
+	size_t start = url.find("://");
+	start = start == std::string::npos ? 0 : start + 3;
+	return url.substr(start, url.find('/', start) - start);
+}
+
+
+int
+Fetch(const std::string& url, const char* seconds, std::string& body, std::string& error)
+{
+	int status = Run({"curl", "-sSL", "--max-time", seconds, "-A", kUserAgent,
+		"-H", "Accept: application/json", "-w", "\n%{http_code}", url}, body);
+	if (status == -1) {
+		error = "curl is missing (pkgman install curl).";
+		return 0;
+	}
+	if (status != 0) {
+		error = "Could not reach " + Host(url) + ".";
+		return 0;
+	}
+	int code = TakeHttpCode(body);
+	if ((code == 403 || code == 429) && Host(url) == "api.github.com")
+		error = "GitHub's limit of 60 checks an hour is used up; try again later.";
+	return code;
+}
+
+
+bool
+Download(const std::string& url, const std::string& file, const char* seconds,
+	std::string& error)
+{
+	std::string temp = file + ".tmp", output;
+	int status = Run({"curl", "-fsSL", "--max-time", seconds, "-A", kUserAgent,
+		"-o", temp, url}, output);
+	if (status != 0) {
+		unlink(temp.c_str());
+		error = status == -1 ? "curl is missing" : "could not reach " + Host(url);
+		return false;
+	}
+	if (rename(temp.c_str(), file.c_str()) != 0) {
+		unlink(temp.c_str());
+		error = "could not write the cache";
+		return false;
+	}
+	return true;
+}
+
+
+// ── The package kit and HaikuDepotServer ──
+
+static bool
+ReadFile(const std::string& path, std::string& out)
+{
+	std::ifstream in(path, std::ios::binary);
+	if (!in)
+		return false;
+	std::ostringstream buffer;
+	buffer << in.rdbuf();
+	out = buffer.str();
+	return true;
+}
+
+
+// A cached HaikuDepotServer file, gunzipped. A damaged one is deleted, so the next
+// sync downloads it again.
+static bool
+ReadCached(const std::string& path, std::string& out)
+{
+	std::string gz, error;
+	if (!ReadFile(path, gz))
+		return false;
+	if (Gunzip(gz, out, error))
+		return true;
+	unlink(path.c_str());
+	return false;
+}
+
+
+static bool
+Fresh(const std::string& path)
+{
+	struct stat st;
+	return stat(path.c_str(), &st) == 0 && st.st_mtime > time(nullptr) - 24 * 60 * 60;
+}
+
+
+struct HdsFiles {
+	std::string dir;
+
+	std::string Repository() const
+	{
+		return dir + "/hds-repository-" + kLanguage + ".json.gz";
+	}
+	std::string Reference() const
+	{
+		return dir + "/hds-reference-" + kLanguage + ".json.gz";
+	}
+	std::string Icons() const { return dir + "/hds-icons.tar.gz"; }
+	std::string Packages(const std::string& code) const
+	{
+		return dir + "/hds-pkg-" + code + "-" + kLanguage + ".json.gz";
+	}
+};
+
+
+// The server's source codes for the local repositories, from the cached repository
+// list; empty when it's missing.
+static std::vector<std::string>
+SourceCodes(const HdsFiles& files, const std::vector<Repository>& repositories)
+{
+	std::vector<std::string> codes;
+	std::string json, error;
+	std::vector<HdsSource> sources;
+	if (!ReadCached(files.Repository(), json) || !ReadHdsSources(json, sources, error))
+		return codes;
+	for (const Repository& repository : repositories) {
+		std::string code = HdsSourceCode(sources, repository.identifier, HdsArchitecture());
+		if (!code.empty() && std::find(codes.begin(), codes.end(), code) == codes.end())
+			codes.push_back(code);
+	}
+	return codes;
+}
+
+
+// Everything cached, read. Missing files are skipped.
+static HdsData*
+LoadHds(const HdsFiles& files, const std::vector<std::string>& codes)
+{
+	HdsData* data = new HdsData;
+	std::string text, error;
+	if (ReadCached(files.Reference(), text))
+		ReadHdsCategories(text, data->categories, error);
+	for (const std::string& code : codes) {
+		std::map<std::string, HdsPackage> packages;
+		if (ReadCached(files.Packages(code), text)
+			&& ReadHdsPackages(text, HdsArchitecture(), packages, error)) {
+			// the first repository listed wins
+			data->packages.insert(packages.begin(), packages.end());
+		}
+	}
+	if (ReadCached(files.Icons(), text))
+		ReadHdsIcons(text, data->icons, error);
+	return data;
+}
+
+
+typedef std::vector<std::pair<std::string, std::string>> DownloadList;	// url, file
+
+
+static DownloadList
+StaleFiles(const HdsFiles& files, const std::vector<std::string>& codes)
+{
+	DownloadList list;
+	if (!Fresh(files.Repository()))
+		list.push_back({ std::string(kHdsBaseUrl) + "/__repository/all-" + kLanguage
+			+ ".json.gz", files.Repository() });
+	if (!Fresh(files.Reference()))
+		list.push_back({ std::string(kHdsBaseUrl) + "/__reference/all-" + kLanguage
+			+ ".json.gz", files.Reference() });
+	for (const std::string& code : codes)
+		if (!Fresh(files.Packages(code)))
+			list.push_back({ HdsPackagesUrl(code, kLanguage), files.Packages(code) });
+	if (!Fresh(files.Icons()))
+		list.push_back({ std::string(kHdsBaseUrl) + "/__pkgicon/all.tar.gz", files.Icons() });
+	return list;
+}
+
+
+static void
+SyncHds(BMessenger target, const std::vector<Repository>& repositories)
+{
+	HdsFiles files = { CacheDirectory().Path() };
+	auto send = [&](HdsData* data) {
+		BMessage message(MSG_HDS);
+		message.AddPointer("data", data);
+		if (target.SendMessage(&message) != B_OK)
+			delete data;
+	};
+
+	std::vector<std::string> codes = SourceCodes(files, repositories);
+	DownloadList downloads = StaleFiles(files, codes);
+	if (!codes.empty()) {
+		// the cached copy at once
+		HdsData* data = LoadHds(files, codes);
+		data->more = !downloads.empty();
+		send(data);
+	}
+	if (downloads.empty())
+		return;
+
+	std::string error;
+	// the repository list first: it says which package files there are
+	if (downloads.front().second == files.Repository()) {
+		Download(downloads.front().first, files.Repository(), "120", error);
+		codes = SourceCodes(files, repositories);
+		downloads = StaleFiles(files, codes);
+	}
+	for (const auto& download : downloads) {
+		if (download.second == files.Repository())
+			continue;	// already tried
+		std::string failed;
+		if (!Download(download.first, download.second, "120", failed) && error.empty())
+			error = failed;
+	}
+	HdsData* data = LoadHds(files, codes);
+	if (codes.empty() && error.empty())
+		error = "doesn't know these repositories";
+	if (!error.empty())
+		data->error = "HaikuDepotServer " + error;
+	send(data);
+}
+
+
+void
+PackagesThread(BMessenger target, bool refresh, bool hds)
+{
+	if (refresh) {
+		BMessage refreshed(MSG_REFRESHED);
+		std::string output;
+		{
+			std::lock_guard<std::mutex> lock(sPkgmanLock);
+			if (Run({"pkgman", "refresh"}, output) != 0)
+				refreshed.AddString("error", PkgmanReason(output).c_str());
+		}
+		target.SendMessage(&refreshed);
+	}
+
+	PackageData* data = new PackageData;
+	ReadRepositories(data->repository, data->repositories, data->error);
+	ReadInstalled(data->installed, data->installedFiles);
+	std::vector<Repository> repositories = data->repositories;
+	BMessage message(MSG_PACKAGES);
+	message.AddPointer("data", data);
+	if (target.SendMessage(&message) != B_OK) {
+		delete data;
+		return;
+	}
+	if (hds)
+		SyncHds(target, repositories);
+}
+
+
+void
+ScreenshotThread(BMessenger target, std::string code, int width, int height)
+{
+	BMessage reply(MSG_SCREENSHOT);
+	reply.AddString("code", code.c_str());
+	char name[64];
+	snprintf(name, sizeof(name), "/shot-%dx%d-", width, height);
+	// the code comes from the server: keep it to a safe file name
+	std::string safe;
+	for (char c : code)
+		safe += isalnum((unsigned char)c) || c == '-' ? c : '_';
+	std::string file = std::string(CacheDirectory().Path()) + name + safe + ".png";
+	struct stat st;
+	std::string error;
+	if (stat(file.c_str(), &st) == 0
+		|| Download(HdsScreenshotUrl(code, width, height), file, "60", error))
+		reply.AddString("path", file.c_str());
+	else
+		reply.AddString("error", error.c_str());
+	target.SendMessage(&reply);
+}
+
+
+// ── Forges ──
+
+void
+CheckThread(BMessenger target, std::string address, Source source)
+{
+	BMessage reply(MSG_CHECKED);
+	reply.AddString("address", address.c_str());
+	std::string output, error;
+	Release release;
+	int code = Fetch(source.ApiUrl(), "60", output, error);
+	if (error.empty()) {
+		if (code == 404)
+			error = "No releases found.";
+		else if (code != 200)
+			error = "The server refused (try again later).";
+		else
+			ReadRelease(source.kind, output, POWERUP_ARCH, release, error, source.Name());
+	}
+	if (error.empty()) {
+		reply.AddString("tag", release.tag.c_str());
+		reply.AddString("page", release.page.c_str());
+		reply.AddString("asset", release.assetName.c_str());
+		reply.AddString("url", release.assetUrl.c_str());
+		reply.AddInt64("size", release.size);
+	} else
+		reply.AddString("error", error.c_str());
+	target.SendMessage(&reply);
+}
+
+
+void
+SearchThread(BMessenger target, int32 generation, SearchRequest request)
+{
+	BMessage reply(MSG_SEARCHED);
+	reply.AddInt32("generation", generation);
+	reply.AddString("forge", request.forge.c_str());
+	std::string output, error;
+	std::vector<Project> projects;
+	int code = Fetch(request.url, "30", output, error);
+	if (error.empty()) {
+		if (code != 200)
+			error = "Refused the search (try again in a minute).";
+		else
+			ReadSearch(request.kind, output, projects, error);
+	}
+	if (!error.empty())
+		reply.AddString("error", error.c_str());
+	for (const Project& p : projects) {
+		if (!ForHaikuOrRenku(p))
+			continue;	// filtered here: fewer to send
+		BMessage found;
+		found.AddString("address", p.source.WebUrl().c_str());
+		found.AddString("description", p.description.c_str());
+		found.AddInt64("stars", p.stars);
+		for (const std::string& topic : p.topics)
+			found.AddString("topic", topic.c_str());
+		reply.AddMessage("project", &found);
+	}
+	target.SendMessage(&reply);
+}
+
+
+// ── pkgman ──
+
+void
+ForgeInstallThread(BMessenger target, std::string key, Release release)
+{
+	std::lock_guard<std::mutex> lock(sPkgmanLock);
+	BMessage reply(MSG_INSTALLED);
+	reply.AddString("key", key.c_str());
+
+	// assetName passed SafeFileName in PickAsset
+	std::string file = std::string(CacheDirectory().Path()) + "/" + release.assetName;
+
+	// download in a second thread, reporting the file's size as it grows
+	std::string output;
+	std::atomic<int> status{0};
+	std::atomic<bool> done{false};
+	std::thread download([&] {
+		status = Run({"curl", "-fsSL", "--max-time", "600", "-A", kUserAgent,
+			"-o", file, release.assetUrl}, output);
+		done = true;
+	});
+	while (!done) {
+		struct stat st;
+		BMessage progress(MSG_PROGRESS);
+		progress.AddString("key", key.c_str());
+		progress.AddInt64("bytes", stat(file.c_str(), &st) == 0 ? st.st_size : 0);
+		target.SendMessage(&progress);
+		usleep(250000);
+	}
+	download.join();
+
+	if (status != 0) {
+		reply.AddString("error", "The download failed.");
+	} else {
+		BMessage installing(MSG_PROGRESS);
+		installing.AddString("key", key.c_str());
+		installing.AddInt64("bytes", -1);
+		target.SendMessage(&installing);
+		output.clear();
+		if (Run({"pkgman", "install", "-y", file}, output) != 0)
+			reply.AddString("error", ("Installing failed: " + PkgmanReason(output)).c_str());
+	}
+	unlink(file.c_str());
+	target.SendMessage(&reply);
+}
+
+
+void
+PkgmanThread(BMessenger target, std::vector<std::string> argv, std::vector<std::string> keys)
+{
+	std::lock_guard<std::mutex> lock(sPkgmanLock);
+	argv.insert(argv.begin(), "pkgman");
+	std::string output;
+	BMessage reply(MSG_PKGMAN_DONE);
+	for (const std::string& key : keys)
+		reply.AddString("key", key.c_str());
+	if (Run(argv, output) != 0)
+		reply.AddString("error", PkgmanReason(output).c_str());
+	target.SendMessage(&reply);
+}

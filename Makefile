@@ -1,5 +1,5 @@
-# PowerDepot: installs apps from their GitHub, GitLab and Codeberg releases and keeps
-# them up to date. Haiku/Renku only.
+# Power Depot: finds, installs and updates apps from the system's repositories,
+# HaikuDepotServer and forge releases. Haiku/Renku only.
 #   make        -> ./PowerDepot (on Haiku or Renku; HAIKU_CROSS=1 cross-builds arm64)
 #   make test   -> host-side unit tests (any OS)
 
@@ -13,7 +13,9 @@ override CXXFLAGS += -std=c++17 -Wall -Wno-multichar -Isrc/core -Isrc/app
 CORE     := src/core/Archive.cpp src/core/Catalog.cpp src/core/Defaults.cpp src/core/Hds.cpp \
             src/core/Json.cpp src/core/Run.cpp src/core/Search.cpp \
             src/core/Source.cpp
-SRCS     := $(CORE) src/app/App.cpp src/app/MainWindow.cpp
+SRCS     := $(CORE) src/app/App.cpp src/app/Common.cpp src/app/DetailView.cpp \
+            src/app/ForgeWindows.cpp src/app/MainWindow.cpp src/app/Packages.cpp \
+            src/app/Work.cpp
 LIBS     := -lbe -lpackage -lcolumnlistview -ltranslation -lz
 
 ifneq ($(HAIKU_CROSS),)

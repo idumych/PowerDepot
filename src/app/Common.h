@@ -1,0 +1,92 @@
+// Copyright 2026, Ian Dumych, idumych@gmail.com.
+// SPDX-License-Identifier: MIT
+//
+// What the window, the detail view, the forge windows and the worker threads share:
+// message codes and a few small drawing and formatting helpers.
+#pragma once
+
+#include <InterfaceDefs.h>
+#include <Path.h>
+#include <SupportDefs.h>
+
+#include <string>
+
+class BBitmap;
+class BView;
+struct Source;
+
+enum {
+	// menus and buttons
+	MSG_ADD_WINDOW = 'addw',
+	MSG_FIND_WINDOW = 'find',
+	MSG_ADD = 'add ',
+	MSG_REMOVE = 'remv',
+	MSG_INSTALL = 'inst',
+	MSG_UNINSTALL = 'unin',
+	MSG_UPDATE_ALL = 'upal',
+	MSG_REFRESH = 'rfsh',
+	MSG_OPEN_PAGE = 'open',
+	MSG_OPEN_APP = 'opap',
+	MSG_SELECTED = 'slct',
+	MSG_INVOKE = 'invk',
+	MSG_SEARCH_CHANGED = 'qchg',
+	MSG_SHOW = 'show',
+	MSG_CATEGORY = 'catg',
+
+	// from the worker threads
+	MSG_CHECKED = 'chkd',		// a forge's latest release
+	MSG_PROGRESS = 'prog',		// a forge download's progress
+	MSG_INSTALLED = 'insd',		// a forge install finished
+	MSG_PKGMAN_DONE = 'pkgd',	// a pkgman install or uninstall finished
+	MSG_PACKAGES = 'pkgs',		// the package kit's packages (PackageData*)
+	MSG_HDS = 'hdsd',			// HaikuDepotServer's data (HdsData*)
+	MSG_REFRESHED = 'rfsd',		// pkgman refresh finished
+	MSG_SCREENSHOT = 'shot',	// a screenshot is in the cache
+
+	// the forge windows
+	MSG_ADDRESS_CHANGED = 'adch',
+	MSG_LOOKUP = 'look',
+	MSG_SEARCH = 'srch',
+	MSG_SEARCHED = 'srcd',
+	MSG_RESULT_SELECTED = 'rsel',
+
+	// the detail view's screenshot buttons
+	MSG_SHOT_PREVIOUS = 'shpv',
+	MSG_SHOT_NEXT = 'shnx',
+};
+
+// What curl sends as its user agent: the app's name.
+extern const char* const kUserAgent;
+
+// B_USER_CACHE_DIRECTORY/PowerDepot, created when missing.
+BPath CacheDirectory();
+
+// B_USER_SETTINGS_DIRECTORY/name ("PowerDepot", "PowerUp").
+BPath SettingsPath(const char* name = "PowerDepot");
+
+// n "m" widths of the plain font, for column widths.
+float Em(float n);
+
+// The plain font's size / 12: sizes are given for a 12 point font.
+float Unit();
+
+std::string Megabytes(long long bytes);
+
+// 2431 -> "2,431".
+std::string Thousands(long long n);
+
+// "GitHub", "GitLab", "Codeberg" or "Forgejo".
+std::string ForgeName(const Source& source);
+
+// color, darkened or lightened until it stands out from background: Haiku's own
+// green and red are too light to read on a light list, a theme's may already be dark.
+rgb_color Readable(rgb_color color, rgb_color background);
+
+// Haiku's icon for programs, at the list's icon size; owned here.
+BBitmap* GenericIcon();
+
+// PowerUp's tile with a name's first letter, for apps without an icon.
+void DrawLetterTile(BView* view, BRect box, const std::string& name);
+
+// Opens a web address in the preferred browser.
+void OpenUrl(const std::string& url);

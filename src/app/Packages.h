@@ -1,0 +1,58 @@
+// Copyright 2026, Ian Dumych, idumych@gmail.com.
+// SPDX-License-Identifier: MIT
+//
+// The package kit: what the system's repositories offer, what is installed, and an
+// installed package's app (its icon and Deskbar entry). Also the icons Power Depot
+// shows, from HaikuDepotServer's icon archive.
+#pragma once
+
+#include <Path.h>
+#include <package/PackageVersion.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "Catalog.h"
+
+class BBitmap;
+
+struct Installed {
+	BPackageKit::BPackageVersion version;
+	BPath file;		// the .hpkg
+	BPath root;		// where its contents are mounted
+};
+
+// Installed package name -> version and file, for the system and home.
+std::map<std::string, Installed> InstalledPackages();
+
+// The active packages as catalog records, and the same as InstalledPackages().
+void ReadInstalled(std::vector<PackageRecord>& records,
+	std::map<std::string, Installed>& installed);
+
+struct Repository {
+	std::string name, identifier;
+};
+
+// Every package in the system's repository caches for this machine's architecture
+// (or "any"), and the repositories themselves. False with error set when the package
+// kit couldn't list the repositories.
+bool ReadRepositories(std::vector<PackageRecord>& records,
+	std::vector<Repository>& repositories, std::string& error);
+
+// HaikuDepotServer's name for this machine's architecture ("x86_64").
+std::string HdsArchitecture();
+
+struct PackageApp {
+	BBitmap* icon = nullptr;
+	BBitmap* smallIcon = nullptr;
+	std::string name;	// the Deskbar entry's name, "" without one
+	BPath launch;		// what that entry opens
+};
+
+// An installed package's app: its icon and Deskbar entry, each if found.
+PackageApp ReadPackageApp(const Installed& package, float size, float smallSize);
+
+// An icon from HaikuDepotServer's archive at size x size: the vector icon, else the
+// png nearest the size. nullptr when there's none or it can't be read.
+BBitmap* HdsIconBitmap(const HdsIcon& icon, float size);

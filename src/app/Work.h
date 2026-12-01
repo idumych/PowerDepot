@@ -1,0 +1,71 @@
+// Copyright 2026, Ian Dumych, idumych@gmail.com.
+// SPDX-License-Identifier: MIT
+//
+// Work off the window thread: curl downloads, reading the package kit, syncing
+// HaikuDepotServer's data, screenshots, forge checks and searches, and pkgman.
+// Each thread function answers with a message to target (codes in Common.h).
+#pragma once
+
+#include <Messenger.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "Catalog.h"
+#include "Hds.h"
+#include "Packages.h"
+#include "Search.h"
+#include "Source.h"
+
+// GETs url with curl into body. Returns the HTTP status, or 0 with error set when
+// curl couldn't run or reach the server. GitHub's limit for requests without a token
+// (60 an hour) is told apart from other refusals.
+int Fetch(const std::string& url, const char* seconds, std::string& body, std::string& error);
+
+// Downloads url into file (through file.tmp, so a failure keeps the old file).
+bool Download(const std::string& url, const std::string& file, const char* seconds,
+	std::string& error);
+
+// MSG_PACKAGES with "data": a PackageData* the receiver owns.
+struct PackageData {
+	std::vector<PackageRecord> repository, installed;
+	std::map<std::string, Installed> installedFiles;
+	std::vector<Repository> repositories;
+	std::string error;
+};
+
+// MSG_HDS with "data": an HdsData* the receiver owns.
+struct HdsData {
+	std::map<std::string, HdsPackage> packages;
+	std::vector<HdsCategory> categories;
+	std::map<std::string, HdsIcon> icons;
+	std::string error;		// short, for the window's subtitle
+	bool more = false;		// a fresher copy is being downloaded
+};
+
+// Reads the repositories and the installed packages (after "pkgman refresh" when
+// refresh is set: MSG_REFRESHED, with "error" when it failed). Then, when hds is
+// set, syncs HaikuDepotServer's data: the cached copy at once, then a fresh one for
+// files older than a day.
+void PackagesThread(BMessenger target, bool refresh, bool hds);
+
+// MSG_SCREENSHOT with "code" and "path", or "error": the screenshot scaled to fit
+// width x height, downloaded into the cache unless it's there already.
+void ScreenshotThread(BMessenger target, std::string code, int width, int height);
+
+// MSG_CHECKED with "address" and the latest release ("tag", "page", "asset", "url",
+// "size") or "error".
+void CheckThread(BMessenger target, std::string address, Source source);
+
+// MSG_SEARCHED with "generation", "forge", "project" messages and maybe "error".
+void SearchThread(BMessenger target, int32 generation, SearchRequest request);
+
+// Downloads a forge release's package and installs it: MSG_PROGRESS ("key",
+// "bytes"; -1 once installing), then MSG_INSTALLED ("key", maybe "error").
+void ForgeInstallThread(BMessenger target, std::string key, Release release);
+
+// Runs pkgman (argv without "pkgman") for keys: MSG_PKGMAN_DONE with every "key" and
+// "error" when it failed. One pkgman at a time, shared with ForgeInstallThread.
+void PkgmanThread(BMessenger target, std::vector<std::string> argv,
+	std::vector<std::string> keys);

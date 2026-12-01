@@ -17,10 +17,10 @@ public:
 
 	void AboutRequested() override
 	{
-		BAboutWindow* about = new BAboutWindow("PowerDepot", kSignature);
-		about->AddDescription("Installs apps from their GitHub, GitLab and Codeberg "
-			"releases and keeps them up to date.");
-		about->AddCopyright(2026, "the PowerDepot authors");
+		BAboutWindow* about = new BAboutWindow("Power Depot", kSignature);
+		about->AddDescription("Finds, installs and updates apps from the system's "
+			"repositories, HaikuDepotServer and forge releases (GitHub, GitLab, Codeberg).");
+		about->AddCopyright(2026, "the Power Depot authors");
 		about->Show();
 	}
 };

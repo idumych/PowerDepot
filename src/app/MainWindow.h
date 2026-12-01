@@ -1,58 +1,151 @@
+// Copyright 2026, Ian Dumych, idumych@gmail.com.
+// SPDX-License-Identifier: MIT
+//
+// Power Depot's window: the catalog's filters, the list, the detail view and the
+// actions on packages (install, update, uninstall, open).
 #pragma once
 
 #include <Messenger.h>
 #include <Window.h>
 
-#include <time.h>
-
+#include <map>
 #include <string>
 #include <vector>
 
-class AppItem;
-class AppRow;
+#include "Catalog.h"
+#include "Packages.h"
+#include "Source.h"
+
+class BBitmap;
 class BButton;
-class BColumnListView;
 class BMenuItem;
+class BPopUpMenu;
+class BSplitView;
 class BStringView;
+class BTextControl;
+class ColumnList;
+class DetailView;
+class EntryRow;
 
 
 class MainWindow : public BWindow {
 public:
 	MainWindow();
+	~MainWindow() override;
 
 	bool QuitRequested() override;
 	void MessageReceived(BMessage* message) override;
 
 private:
-	std::vector<AppRow*> Rows() const;
-	AppItem* Selected() const;
-	AppItem* Find(const char* address) const;
-	void Redraw(AppItem* item);	// its row again, after a change
-	void Select(AppRow* row);
-	void Add(const char* address, bool check, bool install);
-	void Check(AppItem* item);
-	void Install(AppItem* item);
-	void OpenPage(AppItem* item);
-	void OpenApp(AppItem* item);	// its Deskbar entry, like HaikuDepot's Open
-	void Refresh();			// installed versions, statuses, buttons
+	// A project PowerUp tracked: its latest release from the forge.
+	struct ForgeApp {
+		Source source;
+		std::string address;
+		Release release;			// empty tag until a check succeeds
+		std::string error;			// the last check's
+		bool checking = false;
+		bool installAfterCheck = false;
+
+		std::string Name() const
+		{
+			return release.package.empty() ? source.Name() : release.package;
+		}
+	};
+
+	// An install or uninstall under way, or how the last one failed.
+	struct Action {
+		bool busy = false;
+		std::string text;			// "Installing…"
+		std::string error;
+		long long bytes = -1;		// a forge download: so far, -1 when not downloading
+		long long total = 0;
+	};
+
+	// An installed package's app, read once per installed version.
+	struct AppInfo {
+		std::string version;
+		PackageApp app;
+	};
+
+	static std::string Key(const Entry& entry);
+
+	void LoadSettings();
 	void SaveSettings();
+	void Merge();					// the catalog again from its parts, then the rows
+	std::vector<Entry> ForgeEntries() const;
+	void RebuildRows();				// only the rows that match the filter
+	bool SyncRow(EntryRow* row, const Entry& entry);
+	void UpdateCategoryMenu();
+	void UpdateHeader();
+	void UpdateDetail();			// the detail view and the Package menu
+	void UpdateEntry(const std::string& key);	// its row, the header and the detail
+	void ReloadInstalled();
+
+	const Entry* Selected() const;
+	const Entry* Find(const std::string& key) const;
+	ForgeApp* FindForge(const std::string& address);
+	void Select(const std::string& key);
+
+	void AddForgeApp(const char* address, bool check, bool install);
+	void Check(ForgeApp& app);
+	void Install(const Entry& entry);
+	void Uninstall(const Entry& entry);
+	void UpdateAll();
+	void OpenPage(const Entry& entry);
+	void OpenApp(const Entry& entry);
 	void MaybeNotify();
 
-	BColumnListView* fList;
+	bool CanInstall(const Entry& entry) const;
+	bool Busy(const Entry& entry) const;
+	const AppInfo* App(const Entry& entry);
+	BBitmap* SmallIcon(const Entry& entry);
+	BBitmap* LargeIcon(const Entry& entry);
+	std::string StatusText(const Entry& entry, int& kind) const;
+
+	// the catalog and its parts
+	std::vector<PackageRecord> fRepository, fInstalledRecords;
+	std::map<std::string, Installed> fInstalled;
+	std::map<std::string, HdsPackage> fHds;
+	std::vector<HdsCategory> fCategories;
+	std::map<std::string, HdsIcon> fHdsIcons;
+	std::vector<ForgeApp> fForge;
+	std::vector<Entry> fCatalog;
+	std::map<std::string, size_t> fIndex;		// key -> fCatalog index
+	std::map<std::string, Action> fActions;		// by key
+	bool fPackagesLoaded = false;
+	bool fHdsLoading = true;
+	bool fRefreshing = false;
+	std::string fPackagesError, fHdsError;
+
+	// icons and apps, by package name
+	std::map<std::string, BBitmap*> fSmallIcons, fLargeIcons;
+	std::map<std::string, AppInfo> fApps;
+
+	// filters
+	::Show fShow = ::Show::Apps;
+	std::string fCategory;
+
+	// the window
+	BTextControl* fSearch;
+	BPopUpMenu* fShowMenu;
+	BPopUpMenu* fCategoryMenu;
+	ColumnList* fList;
+	std::map<std::string, EntryRow*> fRows;		// by key
+	DetailView* fDetail;
+	BSplitView* fSplit;
 	BStringView* fTitle;
 	BStringView* fSubtitle;
-	BButton* fRemoveButton;
 	BButton* fUpdateAllButton;
-	BButton* fOpenButton;
-	BButton* fInstallButton;
 	BMenuItem* fInstallItem;
-	BMenuItem* fRemoveItem;
-	BMenuItem* fUpdateAllItem;
-	BMenuItem* fOpenPageItem;
+	BMenuItem* fUninstallItem;
 	BMenuItem* fOpenAppItem;
+	BMenuItem* fOpenPageItem;
+	BMenuItem* fUpdateAllItem;
+	BMenuItem* fRemoveItem;
+	BMenuItem* fRefreshItem;
 	BMessenger fAddWindow;
 	BMessenger fFindWindow;
+
 	std::vector<std::string> fRemoved;	// AddressKeys of default apps the user removed
-	time_t fLastCheck = 0;
-	int fLaunchChecks = 0;	// checks still running from launch, for the notification
+	int fLaunchChecks = 0;	// forge checks still running from launch, for the notification
 };
