@@ -46,6 +46,9 @@ enum {
 	MSG_PLAN = 'plan',			// what pkgman would do (Work.h: PlanThread)
 	MSG_PLAN_CONFIRMED = 'plok',	// the user said yes to it (PlanWindow.h)
 	MSG_PLAN_CANCELED = 'plno',	// or didn't
+	// an entry's own icon, from elsewhere than HaikuDepotServer (Spritz Depot, a
+	// forge release): "key" (MainWindow::Key) and "hvif", or "png" (any size)
+	MSG_ENTRY_ICON = 'eicn',
 
 	// the forge windows
 	MSG_ADDRESS_CHANGED = 'adch',

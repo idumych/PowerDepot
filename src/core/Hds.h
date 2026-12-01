@@ -68,6 +68,11 @@ std::string HdsSourceCode(const std::vector<HdsSource>& sources,
 std::string HdsPackagesUrl(const std::string& sourceCode, const std::string& language);
 std::string HdsScreenshotUrl(const std::string& code, int width, int height);
 
+// A screenshot's address: an HdsScreenshot::code that is an http(s) address (a
+// screenshot from Spritz Depot or a forge) is used as it is; any other code is
+// HaikuDepotServer's, scaled to fit width x height. "" for other schemes.
+std::string ScreenshotUrl(const std::string& code, int width, int height);
+
 // /__pkgicon/all.tar.gz holds hicn/<package>/icon.hvif, or 16.png, 32.png and 64.png.
 struct HdsIcon {
 	std::string hvif;				// the vector icon, preferred

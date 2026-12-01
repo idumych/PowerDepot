@@ -133,6 +133,8 @@ private:
 
 	// icons and apps, by package name
 	std::map<std::string, BBitmap*> fSmallIcons, fLargeIcons;
+	// icons from elsewhere than HaikuDepotServer, by Key(): preferred to HDS's by name
+	std::map<std::string, HdsIcon> fEntryIcons;
 	std::map<std::string, AppInfo> fApps;
 
 	// filters

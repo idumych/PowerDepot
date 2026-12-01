@@ -12,6 +12,7 @@
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <functional>
 #include <thread>
 #include <ctype.h>
 #include <stdio.h>
@@ -356,15 +357,22 @@ ScreenshotThread(BMessenger target, std::string code, int width, int height)
 	reply.AddString("code", code.c_str());
 	char name[64];
 	snprintf(name, sizeof(name), "/shot-%dx%d-", width, height);
-	// the code comes from the server: keep it to a safe file name
-	std::string safe;
-	for (char c : code)
-		safe += isalnum((unsigned char)c) || c == '-' ? c : '_';
+	// the code comes from the network: keep it to a safe file name (an address,
+	// from Spritz Depot or a forge, by its hash)
+	std::string url = ScreenshotUrl(code, width, height), safe;
+	if (code.find("://") != std::string::npos) {
+		char hash[32];
+		snprintf(hash, sizeof(hash), "url-%zx", std::hash<std::string>()(code));
+		safe = hash;
+	} else {
+		for (char c : code)
+			safe += isalnum((unsigned char)c) || c == '-' ? c : '_';
+	}
 	std::string file = std::string(CacheDirectory().Path()) + name + safe + ".png";
 	struct stat st;
-	std::string error;
+	std::string error = "Not a web address.";
 	if (stat(file.c_str(), &st) == 0
-		|| Download(HdsScreenshotUrl(code, width, height), file, "60", error))
+		|| (!url.empty() && Download(url, file, "60", error)))
 		reply.AddString("path", file.c_str());
 	else
 		reply.AddString("error", error.c_str());

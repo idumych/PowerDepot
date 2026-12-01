@@ -177,7 +177,7 @@ public:
 	void MouseDown(BPoint) override
 	{
 		if (fBitmap != nullptr && !fCode.empty())
-			OpenUrl(HdsScreenshotUrl(fCode, 1920, 1440));
+			OpenUrl(ScreenshotUrl(fCode, 1920, 1440));
 	}
 
 private:

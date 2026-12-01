@@ -1004,6 +1004,14 @@ MainWindow::App(const Entry& entry)
 BBitmap*
 MainWindow::SmallIcon(const Entry& entry)
 {
+	auto own = fEntryIcons.find(Key(entry));
+	if (own != fEntryIcons.end()) {
+		BBitmap*& mine = fSmallIcons["\x01" + own->first];
+		if (mine == nullptr)
+			mine = HdsIconBitmap(own->second, roundf(16 * Unit()));
+		if (mine != nullptr)
+			return mine;
+	}
 	auto cached = fSmallIcons.find(entry.name);
 	if (cached != fSmallIcons.end() && cached->second != nullptr)
 		return cached->second;
@@ -1028,6 +1036,14 @@ MainWindow::SmallIcon(const Entry& entry)
 BBitmap*
 MainWindow::LargeIcon(const Entry& entry)
 {
+	auto own = fEntryIcons.find(Key(entry));
+	if (own != fEntryIcons.end()) {
+		BBitmap*& mine = fLargeIcons["\x01" + own->first];
+		if (mine == nullptr)
+			mine = HdsIconBitmap(own->second, roundf(64 * Unit()));
+		if (mine != nullptr)
+			return mine;
+	}
 	auto cached = fLargeIcons.find(entry.name);
 	if (cached != fLargeIcons.end())
 		return cached->second;
@@ -1535,6 +1551,31 @@ MainWindow::MessageReceived(BMessage* message)
 			break;
 		}
 
+		case MSG_ENTRY_ICON:
+		{
+			std::string key = message->GetString("key", "");
+			HdsIcon icon;
+			const void* data;
+			ssize_t size;
+			if (message->FindData("hvif", B_RAW_TYPE, &data, &size) == B_OK)
+				icon.hvif.assign((const char*)data, size);
+			else if (message->FindData("png", B_RAW_TYPE, &data, &size) == B_OK)
+				icon.png16 = icon.png32 = icon.png64 = std::string((const char*)data, size);
+			if (key.empty() || (icon.hvif.empty() && icon.png64.empty()))
+				break;
+			// a row or the detail view may draw the old bitmaps until UpdateEntry()
+			std::string cacheKey = "\x01" + key;
+			BBitmap* oldSmall = fSmallIcons[cacheKey];
+			BBitmap* oldLarge = fLargeIcons[cacheKey];
+			fSmallIcons.erase(cacheKey);
+			fLargeIcons.erase(cacheKey);
+			fEntryIcons[key] = icon;
+			UpdateEntry(key);
+			delete oldSmall;
+			delete oldLarge;
+			break;
+		}
+
 		case MSG_HDS:
 		{
 			HdsData* data = nullptr;
@@ -1548,6 +1589,10 @@ MainWindow::MessageReceived(BMessage* message)
 			std::vector<BBitmap*> stale;
 			for (auto* cache : { &fSmallIcons, &fLargeIcons }) {
 				for (auto it = cache->begin(); it != cache->end();) {
+					if (!it->first.empty() && it->first[0] == '\x01') {
+						++it;	// an entry's own icon (MSG_ENTRY_ICON), not HDS's
+						continue;
+					}
 					auto before = fHdsIcons.find(it->first);
 					auto after = data->icons.find(it->first);
 					if (before != fHdsIcons.end() && after != data->icons.end()

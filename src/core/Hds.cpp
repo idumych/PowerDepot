@@ -200,3 +200,14 @@ ReadHdsIcons(const std::string& tar, std::map<std::string, HdsIcon>& out,
 		error = "The icon archive is damaged.";
 	return ok;
 }
+
+
+std::string
+ScreenshotUrl(const std::string& code, int width, int height)
+{
+	if (code.compare(0, 8, "https://") == 0 || code.compare(0, 7, "http://") == 0)
+		return code;
+	if (code.find("://") != std::string::npos)
+		return "";
+	return HdsScreenshotUrl(code, width, height);
+}

@@ -529,6 +529,9 @@ TestHds()
 
 	CHECK(HdsPackagesUrl("haikuports_x86_64", "en")
 		== "https://depot.haiku-os.org/__pkg/all-haikuports_x86_64-en.json.gz");
+	CHECK(ScreenshotUrl("https://example.org/a.png", 320, 240) == "https://example.org/a.png");
+	CHECK(ScreenshotUrl("file:///etc/passwd", 320, 240).empty());
+	CHECK(ScreenshotUrl("abc", 320, 240) == HdsScreenshotUrl("abc", 320, 240));
 	CHECK(HdsScreenshotUrl("abc", 320, 240)
 		== "https://depot.haiku-os.org/__pkgscreenshot/abc.png?tw=320&th=240");
 	// the code comes from the server: encoded, so it can't add to the query or path
