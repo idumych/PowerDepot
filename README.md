@@ -23,7 +23,8 @@ It's an alternative to HaikuDepot, and it replaces PowerUp.
 - **Updates:** the header counts the apps that can be updated and Update all updates
   them. System packages (`haiku`, compilers, libraries) are left to SoftwareUpdater,
   as in HaikuDepot; Show ▸ Updates still lists them to update one by one. Power Depot
-  sends a notification when apps can be updated.
+  sends a notification when apps can be updated. File ▸ Check for updates (Alt+R)
+  refreshes the repositories and checks the forge apps again.
 - **Apps from forges** (PowerUp's job): add a project's address, for example
   `https://github.com/idumych/PowerVM`, with File ▸ Add app from a forge…, or search
   GitHub, GitLab and Codeberg for apps made for Haiku and Renku with File ▸ Find apps
@@ -77,7 +78,7 @@ Version 0.1.0, not released yet.
 
 | Platform | State |
 |---|---|
-| Haiku R1/beta6, x86_64 | Tested in QEMU: the catalog with HaikuDepotServer's data, search and filters, the detail view with screenshots, installing, opening and uninstalling a HaikuPorts app, the Power apps from GitHub, installing one from its release, refreshing the repositories |
+| Haiku R1/beta6, x86_64 | Tested in QEMU: the catalog with HaikuDepotServer's data, search and filters, the detail view with screenshots, installing, opening and uninstalling a HaikuPorts app, the Power apps from GitHub, installing one from its release, checking for updates |
 | Renku OS, x86_64 | Tested in QEMU on a Power Renku 8 image: the catalog from Renku's repositories (which HaikuDepotServer doesn't know) and HaikuPorts, taking over PowerUp's list, updating PowerUp from its GitHub release, installing, opening and uninstalling an app from a third repository |
 | Renku OS, arm64 | Not tested yet |
 

@@ -243,8 +243,9 @@ MainWindow::MainWindow()
 	menu->AddItem(new BMenuItem("Find apps on forges" B_UTF8_ELLIPSIS,
 		new BMessage(MSG_FIND_WINDOW), 'F'));
 	menu->AddSeparatorItem();
-	menu->AddItem(fRefreshItem = new BMenuItem("Refresh repositories",
-		new BMessage(MSG_REFRESH)));
+	// refreshes the repositories and checks the forge apps, like PowerUp's item
+	menu->AddItem(fRefreshItem = new BMenuItem("Check for updates",
+		new BMessage(MSG_REFRESH), 'R'));
 	menu->AddSeparatorItem();
 	BMenuItem* about = new BMenuItem("About Power Depot" B_UTF8_ELLIPSIS,
 		new BMessage(B_ABOUT_REQUESTED));

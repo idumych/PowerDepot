@@ -217,7 +217,7 @@ StaleFiles(const HdsFiles& files, const std::vector<std::string>& codes)
 static void
 SyncHds(BMessenger target, const std::vector<Repository>& repositories)
 {
-	// one sync at a time (launch and Refresh repositories can overlap): two would
+	// one sync at a time (launch and Check for updates can overlap): two would
 	// write the same .tmp files, and their answers could arrive out of order
 	static std::mutex sLock;
 	std::lock_guard<std::mutex> lock(sLock);
