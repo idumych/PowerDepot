@@ -41,6 +41,7 @@ using namespace BPackageKit;
 
 enum {
 	MSG_UNINSTALL_CONFIRMED = 'unic',
+	MSG_READ_APPS = 'rdap',		// read the apps App() asked for, in a worker
 };
 
 enum { kIconColumn, kNameColumn, kSummaryColumn, kInstalledColumn, kAvailableColumn,
@@ -219,6 +220,14 @@ ReleaseMessage(const Release& release)
 }
 
 
+static bool
+SameIcon(const HdsIcon& a, const HdsIcon& b)
+{
+	return a.hvif == b.hvif && a.png16 == b.png16 && a.png32 == b.png32
+		&& a.png64 == b.png64;
+}
+
+
 // ── The window ──
 
 MainWindow::MainWindow()
@@ -356,6 +365,7 @@ bool
 MainWindow::QuitRequested()
 {
 	SaveSettings();
+	StopPackageApps();
 	return true;
 }
 
@@ -920,16 +930,17 @@ MainWindow::App(const Entry& entry)
 		return nullptr;
 	std::string version = installed->second.version.ToString().String();
 	AppInfo& info = fApps[entry.name];
-	if (info.version != version) {
-		// read the package again only when the installed version changes; the old icons
-		// stay alive until the caches below let go of them
-		delete info.app.icon;
-		delete info.app.smallIcon;
-		info.version = version;
-		info.app = ReadPackageApp(installed->second, roundf(64 * Unit()),
-			roundf(16 * Unit()));
+	if (info.version == version)
+		return &info;
+	// read in a worker (MSG_PACKAGE_APP), once per installed version: parsing a big
+	// package (gcc, llvm, qt) takes long
+	if (info.requested != version) {
+		info.requested = version;
+		if (fAppQueue.empty())
+			PostMessage(MSG_READ_APPS);
+		fAppQueue.push_back(entry.name);
 	}
-	return &info;
+	return nullptr;
 }
 
 
@@ -1138,6 +1149,11 @@ MainWindow::OpenApp(const Entry& entry)
 void
 MainWindow::MaybeNotify()
 {
+	// which packages are apps comes from HaikuDepotServer: guessed from the names
+	// until then, which counts libraries and tools too
+	if (fNotified || !fPackagesLoaded || !fHdsReceived || fLaunchChecks > 0)
+		return;
+	fNotified = true;
 	int updates = 0;
 	for (const Entry& entry : fCatalog)
 		updates += AppUpdate(entry);
@@ -1295,6 +1311,51 @@ MainWindow::MessageReceived(BMessage* message)
 			UpdateDetail();
 			break;
 
+		case MSG_READ_APPS:
+		{
+			std::vector<std::pair<std::string, Installed>> packages;
+			for (const std::string& name : fAppQueue) {
+				auto installed = fInstalled.find(name);
+				if (installed != fInstalled.end())
+					packages.push_back(*installed);
+			}
+			fAppQueue.clear();
+			if (!packages.empty()) {
+				std::thread(PackageAppsThread, BMessenger(this), packages,
+					roundf(64 * Unit()), roundf(16 * Unit())).detach();
+			}
+			break;
+		}
+
+		case MSG_PACKAGE_APP:
+		{
+			PackageApp* app = nullptr;
+			if (message->FindPointer("app", (void**)&app) != B_OK || app == nullptr)
+				break;
+			std::string name = message->GetString("name", "");
+			AppInfo& info = fApps[name];
+			PackageApp old = info.app;
+			info.app = *app;
+			info.version = message->GetString("version", "");
+			if (info.requested == info.version)
+				info.requested.clear();
+			delete app;
+			// the rows and the detail view let go of the old icons before they go
+			for (const Entry& entry : fCatalog) {
+				if (entry.name != name)
+					continue;
+				auto row = fRows.find(Key(entry));
+				if (row != fRows.end() && SyncRow(row->second, entry))
+					fList->UpdateRow(row->second);
+			}
+			const Entry* selected = Selected();
+			if (selected != nullptr && selected->name == name)
+				UpdateDetail();
+			delete old.icon;
+			delete old.smallIcon;
+			break;
+		}
+
 		case MSG_PACKAGES:
 		{
 			PackageData* data = nullptr;
@@ -1305,11 +1366,9 @@ MainWindow::MessageReceived(BMessage* message)
 			fInstalled = std::move(data->installedFiles);
 			fPackagesError = data->error;
 			delete data;
-			bool first = !fPackagesLoaded;
 			fPackagesLoaded = true;
 			Merge();
-			if (first && fLaunchChecks == 0)
-				MaybeNotify();	// the forge checks finished first
+			MaybeNotify();
 			break;
 		}
 
@@ -1321,20 +1380,33 @@ MainWindow::MessageReceived(BMessage* message)
 			fHds = std::move(data->packages);
 			if (!data->categories.empty())
 				fCategories = std::move(data->categories);
+			// keep the icons made from the same data: a sync usually changes few,
+			// and making them again takes long on the window thread
+			std::vector<BBitmap*> stale;
+			for (auto* cache : { &fSmallIcons, &fLargeIcons }) {
+				for (auto it = cache->begin(); it != cache->end();) {
+					auto before = fHdsIcons.find(it->first);
+					auto after = data->icons.find(it->first);
+					if (before != fHdsIcons.end() && after != data->icons.end()
+						&& SameIcon(before->second, after->second)) {
+						++it;
+						continue;
+					}
+					stale.push_back(it->second);
+					it = cache->erase(it);
+				}
+			}
 			fHdsIcons = std::move(data->icons);
 			fHdsError = data->error;
 			fHdsLoading = data->more;
+			fHdsReceived = true;
 			delete data;
-			// the rows point at the old icons until they're synced again
-			std::map<std::string, BBitmap*> oldSmall, oldLarge;
-			oldSmall.swap(fSmallIcons);
-			oldLarge.swap(fLargeIcons);
 			UpdateCategoryMenu();
 			Merge();
-			for (auto& icon : oldSmall)
-				delete icon.second;
-			for (auto& icon : oldLarge)
-				delete icon.second;
+			// the rows pointed at the stale icons until Merge() synced them
+			for (BBitmap* icon : stale)
+				delete icon;
+			MaybeNotify();
 			break;
 		}
 
@@ -1367,8 +1439,9 @@ MainWindow::MessageReceived(BMessage* message)
 						Install(*entry);
 				}
 			}
-			if (fLaunchChecks > 0 && --fLaunchChecks == 0 && fPackagesLoaded)
-				MaybeNotify();
+			if (fLaunchChecks > 0)
+				fLaunchChecks--;
+			MaybeNotify();
 			break;
 		}
 

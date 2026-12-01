@@ -65,9 +65,10 @@ private:
 		long long total = 0;
 	};
 
-	// An installed package's app, read once per installed version.
+	// An installed package's app, read once per installed version, in a worker.
 	struct AppInfo {
-		std::string version;
+		std::string version;		// of the package app was read from
+		std::string requested;		// the version being read, "" when none
 		PackageApp app;
 	};
 
@@ -97,7 +98,7 @@ private:
 	void UpdateAll();
 	void OpenPage(const Entry& entry);
 	void OpenApp(const Entry& entry);
-	void MaybeNotify();
+	void MaybeNotify();			// once, when the launch's data is in
 
 	bool CanInstall(const Entry& entry) const;
 	bool AppUpdate(const Entry& entry) const;
@@ -153,4 +154,7 @@ private:
 
 	std::vector<std::string> fRemoved;	// AddressKeys of default apps the user removed
 	int fLaunchChecks = 0;	// forge checks still running from launch, for the notification
+	bool fHdsReceived = false;	// any HaikuDepotServer data yet: which packages are apps
+	bool fNotified = false;
+	std::vector<std::string> fAppQueue;	// package names whose app App() asked for
 };

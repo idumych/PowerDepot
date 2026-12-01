@@ -42,6 +42,7 @@ enum {
 	MSG_HDS = 'hdsd',			// HaikuDepotServer's data (HdsData*)
 	MSG_REFRESHED = 'rfsd',		// pkgman refresh finished
 	MSG_SCREENSHOT = 'shot',	// a screenshot is in the cache
+	MSG_PACKAGE_APP = 'papp',	// an installed package's app (PackageApp*)
 
 	// the forge windows
 	MSG_ADDRESS_CHANGED = 'adch',

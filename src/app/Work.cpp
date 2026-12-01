@@ -3,10 +3,12 @@
 
 #include "Work.h"
 
+#include <Bitmap.h>
 #include <Message.h>
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -289,6 +291,61 @@ PackagesThread(BMessenger target, bool refresh, bool hds)
 	}
 	if (hds)
 		SyncHds(target, repositories);
+}
+
+
+// The package readers running, and whether the app is quitting: see StopPackageApps().
+static std::mutex sReadersLock;
+static std::condition_variable sReadersDone;
+static int sReaders = 0;
+static std::atomic<bool> sStopReading{false};
+
+
+static void
+DeletePackageApp(PackageApp* app)
+{
+	delete app->icon;
+	delete app->smallIcon;
+	delete app;
+}
+
+
+void
+PackageAppsThread(BMessenger target, std::vector<std::pair<std::string, Installed>> packages,
+	float size, float smallSize)
+{
+	{
+		std::lock_guard<std::mutex> lock(sReadersLock);
+		if (sStopReading)
+			return;
+		sReaders++;
+	}
+	for (const auto& package : packages) {
+		if (sStopReading)
+			break;
+		PackageApp* app = new PackageApp(ReadPackageApp(package.second, size, smallSize));
+		BMessage message(MSG_PACKAGE_APP);
+		message.AddString("name", package.first.c_str());
+		message.AddString("version", package.second.version.ToString());
+		message.AddPointer("app", app);
+		// with a timeout: the window waits for this thread when it quits
+		if (sStopReading || target.SendMessage(&message, (BHandler*)nullptr, 2000000) != B_OK) {
+			DeletePackageApp(app);
+			break;		// the window is gone or going
+		}
+	}
+	std::lock_guard<std::mutex> lock(sReadersLock);
+	sReaders--;
+	sReadersDone.notify_all();
+}
+
+
+void
+StopPackageApps()
+{
+	sStopReading = true;
+	std::unique_lock<std::mutex> lock(sReadersLock);
+	sReadersDone.wait_for(lock, std::chrono::seconds(10), [] { return sReaders == 0; });
 }
 
 

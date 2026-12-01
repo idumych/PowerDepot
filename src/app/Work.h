@@ -50,6 +50,17 @@ struct HdsData {
 // files older than a day.
 void PackagesThread(BMessenger target, bool refresh, bool hds);
 
+// Reads each installed package's app (icons at size and smallSize, Deskbar entry):
+// a MSG_PACKAGE_APP per package with "name", "version" and "app", a PackageApp* the
+// receiver owns. Parsing an .hpkg takes long for big packages: never on a window.
+void PackageAppsThread(BMessenger target,
+	std::vector<std::pair<std::string, Installed>> packages, float size, float smallSize);
+
+// Stops the package readers and waits for them (each finishes the package it reads),
+// before quitting. (Seen once in testing on Haiku R1/beta6: a kernel panic in the
+// I/O scheduler after the app was killed while a reader was in a read.)
+void StopPackageApps();
+
 // MSG_SCREENSHOT with "code" and "path", or "error": the screenshot scaled to fit
 // width x height, downloaded into the cache unless it's there already.
 void ScreenshotThread(BMessenger target, std::string code, int width, int height);
