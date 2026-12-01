@@ -512,6 +512,14 @@ ForgeInstallThread(BMessenger target, BMessage run, Release release)
 		usleep(250000);
 	}
 	download.join();
+	{
+		// the whole file (at once when ForgeMediaThread had it)
+		struct stat st;
+		BMessage progress(MSG_PROGRESS);
+		progress.AddString("key", key.c_str());
+		progress.AddInt64("bytes", stat(file.c_str(), &st) == 0 ? st.st_size : 0);
+		target.SendMessage(&progress);
+	}
 
 	if (status != 0) {
 		unlink(file.c_str());
