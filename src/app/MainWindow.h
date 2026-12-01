@@ -46,9 +46,18 @@ private:
 		bool checking = false;
 		bool installAfterCheck = false;
 
+		// The package name: the release's, else the project's as a package would
+		// be named (lower case, no '-': "power-theme" is powertheme), so an installed
+		// package still matches before the first check succeeds.
 		std::string Name() const
 		{
-			return release.package.empty() ? source.Name() : release.package;
+			if (!release.package.empty())
+				return release.package;
+			std::string name;
+			for (char c : source.Name())
+				if (c != '-')
+					name += tolower((unsigned char)c);
+			return name;
 		}
 	};
 
@@ -96,6 +105,7 @@ private:
 	void MaybeNotify();
 
 	bool CanInstall(const Entry& entry) const;
+	bool AppUpdate(const Entry& entry) const;
 	bool Busy(const Entry& entry) const;
 	const AppInfo* App(const Entry& entry);
 	BBitmap* SmallIcon(const Entry& entry);

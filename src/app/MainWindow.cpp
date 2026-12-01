@@ -471,6 +471,11 @@ MainWindow::ForgeEntries() const
 		entry.kind = Entry::ForgeApp;
 		entry.name = app.Name();
 		entry.title = entry.name;
+		// the project's spelling when it's the package's name in other case: PowerVM
+		std::string project = app.source.Name();
+		if (app.release.package.empty()
+			|| strcasecmp(project.c_str(), entry.name.c_str()) == 0)
+			entry.title = project;
 		entry.source = ForgeName(app.source);
 		entry.address = app.address;
 		entry.available = app.release.version;
@@ -658,7 +663,7 @@ MainWindow::UpdateHeader()
 	int updates = 0, busy = 0, apps = 0;
 	const Entry* busyEntry = nullptr;
 	for (const Entry& entry : fCatalog) {
-		if (CanInstall(entry) && entry.UpdateAvailable())
+		if (AppUpdate(entry))
 			updates++;
 		if (Busy(entry)) {
 			busy++;
@@ -827,6 +832,18 @@ MainWindow::Busy(const Entry& entry) const
 {
 	auto action = fActions.find(Key(entry));
 	return action != fActions.end() && action->second.busy;
+}
+
+
+/*!	An update the header, Update all and the notification count: apps only.
+	System packages (haiku, gcc, libraries) are SoftwareUpdater's job, as in
+	HaikuDepot; Show ▸ Updates still lists them, to update one by one.
+*/
+bool
+MainWindow::AppUpdate(const Entry& entry) const
+{
+	return entry.UpdateAvailable() && CanInstall(entry)
+		&& (entry.kind == Entry::ForgeApp || entry.desktop);
 }
 
 
@@ -1055,7 +1072,7 @@ MainWindow::UpdateAll()
 	std::vector<std::string> names, keys;
 	std::vector<const Entry*> forge;
 	for (const Entry& entry : fCatalog) {
-		if (!entry.UpdateAvailable() || !CanInstall(entry))
+		if (!AppUpdate(entry))
 			continue;
 		if (entry.kind == Entry::ForgeApp)
 			forge.push_back(&entry);
@@ -1119,7 +1136,7 @@ MainWindow::MaybeNotify()
 {
 	int updates = 0;
 	for (const Entry& entry : fCatalog)
-		updates += entry.UpdateAvailable() && CanInstall(entry);
+		updates += AppUpdate(entry);
 	if (updates == 0)
 		return;
 	BNotification notification(B_INFORMATION_NOTIFICATION);
@@ -1127,9 +1144,9 @@ MainWindow::MaybeNotify()
 	notification.SetTitle("Updates available");
 	BString content;
 	if (updates == 1)
-		content = "1 package can be updated.";
+		content = "1 app can be updated.";
 	else
-		content.SetToFormat("%d packages can be updated.", updates);
+		content.SetToFormat("%d apps can be updated.", updates);
 	notification.SetContent(content);
 	notification.Send();
 }
