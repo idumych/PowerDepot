@@ -72,11 +72,20 @@ void CheckThread(BMessenger target, std::string address, Source source);
 // MSG_SEARCHED with "generation", "forge", "project" messages and maybe "error".
 void SearchThread(BMessenger target, int32 generation, SearchRequest request);
 
-// Downloads a forge release's package and installs it: MSG_PROGRESS ("key",
-// "bytes"; -1 once installing), then MSG_INSTALLED ("key", maybe "error").
-void ForgeInstallThread(BMessenger target, std::string key, Release release);
+// What pkgman would do, without doing it: run holds "argv" (pkgman's arguments
+// without -y, e.g. "uninstall", "yatzy"), the window's "key"s and whatever else the
+// window needs back. Answers run as MSG_PLAN with the plan added ("kind" int32 as
+// PkgmanChange::Kind, "package", "version", "newVersion" per change; none for
+// "Nothing to do.") or "error".
+void PlanThread(BMessenger target, BMessage run);
+
+// Downloads a forge release's package (MSG_PROGRESS with "key" and "bytes"), then
+// answers like PlanThread with "argv" {"install", file} and "file" added to run, or
+// MSG_INSTALLED ("key", "error") when the download failed. The window installs the
+// file with PkgmanThread, which deletes it.
+void ForgeInstallThread(BMessenger target, BMessage run, Release release);
 
 // Runs pkgman (argv without "pkgman") for keys: MSG_PKGMAN_DONE with every "key" and
-// "error" when it failed. One pkgman at a time, shared with ForgeInstallThread.
+// "error" when it failed; then deletes removeFile, if any. One pkgman at a time.
 void PkgmanThread(BMessenger target, std::vector<std::string> argv,
-	std::vector<std::string> keys);
+	std::vector<std::string> keys, std::string removeFile = "");

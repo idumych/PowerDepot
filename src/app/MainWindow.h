@@ -59,6 +59,7 @@ private:
 	// An install or uninstall under way, or how the last one failed.
 	struct Action {
 		bool busy = false;
+		const char* verb = "Installing";	// for the header: or "Updating", "Uninstalling"
 		std::string text;			// "Installing…"
 		std::string error;
 		long long bytes = -1;		// a forge download: so far, -1 when not downloading
@@ -96,6 +97,9 @@ private:
 	void Install(const Entry& entry);
 	void Uninstall(const Entry& entry);
 	void UpdateAll();
+	void ApplyPlan(const BMessage& plan);	// runs a plan's pkgman with -y
+	void EndPlan(const BMessage& plan, const char* error);	// canceled, failed or nothing to do
+	static std::vector<std::string> PlanKeys(const BMessage& plan);
 	void OpenPage(const Entry& entry);
 	void OpenApp(const Entry& entry);
 	void MaybeNotify();			// once, when the launch's data is in

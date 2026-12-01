@@ -29,18 +29,19 @@
 #include <thread>
 #include <math.h>
 #include <stdio.h>
+#include <unistd.h>
 
 #include "ColumnList.h"
 #include "Common.h"
 #include "Defaults.h"
 #include "DetailView.h"
 #include "ForgeWindows.h"
+#include "PlanWindow.h"
 #include "Work.h"
 
 using namespace BPackageKit;
 
 enum {
-	MSG_UNINSTALL_CONFIRMED = 'unic',
 	MSG_READ_APPS = 'rdap',		// read the apps App() asked for, in a worker
 };
 
@@ -694,10 +695,8 @@ MainWindow::UpdateHeader()
 	if (!fPackagesLoaded)
 		title = "Loading packages" B_UTF8_ELLIPSIS;
 	else if (busy == 1) {
-		const std::string& text = fActions[Key(*busyEntry)].text;
-		const char* verb = text.compare(0, 12, "Uninstalling") == 0 ? "Uninstalling"
-			: text.compare(0, 8, "Updating") == 0 ? "Updating" : "Installing";
-		title.SetToFormat("%s %s" B_UTF8_ELLIPSIS, verb, busyEntry->title.c_str());
+		title.SetToFormat("%s %s" B_UTF8_ELLIPSIS, fActions[Key(*busyEntry)].verb,
+			busyEntry->title.c_str());
 	} else if (busy > 1)
 		title.SetToFormat("Working on %d packages" B_UTF8_ELLIPSIS, busy);
 	else if (updates == 0)
@@ -1051,20 +1050,28 @@ MainWindow::Install(const Entry& entry)
 	if (!CanInstall(entry) || (!entry.installed.empty() && !entry.UpdateAvailable()))
 		return;
 	std::string key = Key(entry);
+	bool update = !entry.installed.empty();
+	BMessage run;
+	run.AddString("verb", update ? "update" : "install");
+	run.AddString("key", key.c_str());
+	run.AddString("name", entry.name.c_str());
+	run.AddString("title", entry.title.c_str());
 	Action& action = fActions[key];
 	action = Action();
 	action.busy = true;
-	action.text = entry.installed.empty() ? "Installing" B_UTF8_ELLIPSIS
-		: "Updating" B_UTF8_ELLIPSIS;
+	action.verb = update ? "Updating" : "Installing";
 	if (entry.kind == Entry::ForgeApp) {
+		// downloaded first; its plan follows (ForgeInstallThread)
 		ForgeApp* app = FindForge(entry.address);
 		action.text = "Waiting" B_UTF8_ELLIPSIS;
 		action.total = app->release.size;
-		std::thread(ForgeInstallThread, BMessenger(this), key, app->release).detach();
+		std::thread(ForgeInstallThread, BMessenger(this), run, app->release).detach();
 	} else {
-		std::thread(PkgmanThread, BMessenger(this),
-			std::vector<std::string>{ "install", "-y", entry.name },
-			std::vector<std::string>{ key }).detach();
+		// "pkgman install" leaves an installed package as it is: an update is "update"
+		run.AddString("argv", update ? "update" : "install");
+		run.AddString("argv", entry.name.c_str());
+		action.text = "Preparing" B_UTF8_ELLIPSIS;
+		std::thread(PlanThread, BMessenger(this), run).detach();
 	}
 	UpdateEntry(key);
 }
@@ -1075,47 +1082,118 @@ MainWindow::Uninstall(const Entry& entry)
 {
 	if (Busy(entry) || entry.installed.empty())
 		return;
-	BString text;
-	text.SetToFormat("Uninstall %s?\n\nPackages that need it are uninstalled too.",
-		entry.title.c_str());
-	BAlert* alert = new BAlert("Uninstall", text.String(), "Cancel", "Uninstall", nullptr,
-		B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-	alert->SetShortcut(0, B_ESCAPE);
-	BMessage* message = new BMessage(MSG_UNINSTALL_CONFIRMED);
-	message->AddString("key", Key(entry).c_str());
-	alert->Go(new BInvoker(message, this));
+	// pkgman's plan first: it uninstalls what needs the package too, which the user
+	// sees and confirms (PlanWindow)
+	std::string key = Key(entry);
+	BMessage run;
+	run.AddString("verb", "uninstall");
+	run.AddString("argv", "uninstall");
+	run.AddString("argv", entry.name.c_str());
+	run.AddString("key", key.c_str());
+	run.AddString("name", entry.name.c_str());
+	run.AddString("title", entry.title.c_str());
+	Action& action = fActions[key];
+	action = Action();
+	action.busy = true;
+	action.verb = "Uninstalling";
+	action.text = "Preparing" B_UTF8_ELLIPSIS;
+	std::thread(PlanThread, BMessenger(this), run).detach();
+	UpdateEntry(key);
 }
 
 
 void
 MainWindow::UpdateAll()
 {
-	std::vector<std::string> names, keys;
-	std::vector<const Entry*> forge;
+	std::vector<const Entry*> forge, packages;
 	for (const Entry& entry : fCatalog) {
 		if (!AppUpdate(entry))
 			continue;
-		if (entry.kind == Entry::ForgeApp)
-			forge.push_back(&entry);
-		else {
-			names.push_back(entry.name);
-			keys.push_back(Key(entry));
-		}
+		(entry.kind == Entry::ForgeApp ? forge : packages).push_back(&entry);
 	}
 	for (const Entry* entry : forge)
 		Install(*entry);
-	if (names.empty())
+	if (packages.empty())
 		return;
-	for (const std::string& key : keys) {
+	// one pkgman for the repositories' packages, its plan checked like one's
+	BMessage run;
+	run.AddString("verb", "update");
+	run.AddString("argv", "update");
+	for (const Entry* entry : packages) {
+		std::string key = Key(*entry);
+		run.AddString("argv", entry->name.c_str());
+		run.AddString("key", key.c_str());
+		run.AddString("name", entry->name.c_str());
 		Action& action = fActions[key];
 		action = Action();
 		action.busy = true;
-		action.text = "Updating" B_UTF8_ELLIPSIS;
+		action.verb = "Updating";
+		action.text = "Preparing" B_UTF8_ELLIPSIS;
 		UpdateEntry(key);
 	}
-	std::vector<std::string> argv = { "install", "-y" };
-	argv.insert(argv.end(), names.begin(), names.end());
-	std::thread(PkgmanThread, BMessenger(this), argv, keys).detach();
+	BString title;
+	if (packages.size() == 1)
+		title = packages[0]->title.c_str();
+	else
+		title.SetToFormat("%d apps", (int)packages.size());
+	run.AddString("title", title.String());
+	std::thread(PlanThread, BMessenger(this), run).detach();
+}
+
+
+void
+MainWindow::ApplyPlan(const BMessage& plan)
+{
+	// the same command with -y: pkgman plans again, so if a repository changed in
+	// the meantime the changes can differ a little from the ones shown
+	std::vector<std::string> argv;
+	const char* arg;
+	for (int32 i = 0; plan.FindString("argv", i, &arg) == B_OK; i++) {
+		argv.push_back(arg);
+		if (i == 0)
+			argv.push_back("-y");
+	}
+	std::string verb = plan.GetString("verb", "install");
+	const char* text = verb == "uninstall" ? "Uninstalling" B_UTF8_ELLIPSIS
+		: verb == "update" ? "Updating" B_UTF8_ELLIPSIS : "Installing" B_UTF8_ELLIPSIS;
+	std::vector<std::string> keys = PlanKeys(plan);
+	for (const std::string& key : keys) {
+		Action& action = fActions[key];
+		action.busy = true;
+		action.bytes = -1;
+		action.text = text;
+		UpdateEntry(key);
+	}
+	std::thread(PkgmanThread, BMessenger(this), argv, keys,
+		std::string(plan.GetString("file", ""))).detach();
+}
+
+
+std::vector<std::string>
+MainWindow::PlanKeys(const BMessage& plan)
+{
+	std::vector<std::string> keys;
+	const char* key;
+	for (int32 i = 0; plan.FindString("key", i, &key) == B_OK; i++)
+		keys.push_back(key);
+	return keys;
+}
+
+
+void
+MainWindow::EndPlan(const BMessage& plan, const char* error)
+{
+	if (const char* file = plan.GetString("file", nullptr))
+		unlink(file);
+	for (const std::string& key : PlanKeys(plan)) {
+		if (error != nullptr) {
+			Action& action = fActions[key];
+			action = Action();
+			action.error = error;
+		} else
+			fActions.erase(key);
+	}
+	ReloadInstalled();
 }
 
 
@@ -1243,24 +1321,40 @@ MainWindow::MessageReceived(BMessage* message)
 				Uninstall(*entry);
 			break;
 
-		case MSG_UNINSTALL_CONFIRMED:
+		case MSG_PLAN:
 		{
-			if (message->GetInt32("which", 0) != 1)
+			if (const char* error = message->GetString("error", nullptr)) {
+				EndPlan(*message, error);
 				break;
-			std::string key = message->GetString("key", "");
-			const Entry* entry = Find(key);
-			if (entry == nullptr || Busy(*entry) || entry->installed.empty())
+			}
+			std::vector<PkgmanChange> changes = PlanChanges(*message);
+			if (changes.empty()) {
+				EndPlan(*message, nullptr);		// "Nothing to do."
 				break;
-			Action& action = fActions[key];
-			action = Action();
-			action.busy = true;
-			action.text = "Uninstalling" B_UTF8_ELLIPSIS;
-			std::thread(PkgmanThread, BMessenger(this),
-				std::vector<std::string>{ "uninstall", "-y", entry->name },
-				std::vector<std::string>{ key }).detach();
-			UpdateEntry(key);
+			}
+			std::vector<std::string> names;
+			const char* name;
+			for (int32 i = 0; message->FindString("name", i, &name) == B_OK; i++)
+				names.push_back(name);
+			if (!PlanNeedsConfirmation(message->GetString("verb", ""), changes, names)) {
+				ApplyPlan(*message);
+				break;
+			}
+			for (const std::string& key : PlanKeys(*message)) {
+				fActions[key].text = "Waiting for you" B_UTF8_ELLIPSIS;
+				UpdateEntry(key);
+			}
+			NewPlanWindow(this, *message)->Show();
 			break;
 		}
+
+		case MSG_PLAN_CONFIRMED:
+			ApplyPlan(*message);
+			break;
+
+		case MSG_PLAN_CANCELED:
+			EndPlan(*message, nullptr);
+			break;
 
 		case MSG_UPDATE_ALL:
 			UpdateAll();

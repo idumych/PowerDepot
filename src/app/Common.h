@@ -43,6 +43,9 @@ enum {
 	MSG_REFRESHED = 'rfsd',		// pkgman refresh finished
 	MSG_SCREENSHOT = 'shot',	// a screenshot is in the cache
 	MSG_PACKAGE_APP = 'papp',	// an installed package's app (PackageApp*)
+	MSG_PLAN = 'plan',			// what pkgman would do (Work.h: PlanThread)
+	MSG_PLAN_CONFIRMED = 'plok',	// the user said yes to it (PlanWindow.h)
+	MSG_PLAN_CANCELED = 'plno',	// or didn't
 
 	// the forge windows
 	MSG_ADDRESS_CHANGED = 'adch',

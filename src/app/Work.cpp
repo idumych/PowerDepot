@@ -437,12 +437,48 @@ SearchThread(BMessenger target, int32 generation, SearchRequest request)
 
 // ── pkgman ──
 
-void
-ForgeInstallThread(BMessenger target, std::string key, Release release)
+// Adds what pkgman would do for run's "argv" to run (see PlanThread). Holds the
+// pkgman lock.
+static void
+AddPlan(BMessage& run)
 {
-	std::lock_guard<std::mutex> lock(sPkgmanLock);
-	BMessage reply(MSG_INSTALLED);
-	reply.AddString("key", key.c_str());
+	std::vector<std::string> argv = { "pkgman" };
+	const char* arg;
+	for (int32 i = 0; run.FindString("argv", i, &arg) == B_OK; i++)
+		argv.push_back(arg);
+	std::string output;
+	std::vector<PkgmanChange> changes;
+	{
+		std::lock_guard<std::mutex> lock(sPkgmanLock);
+		// without -y, answering its question with no: the plan, and nothing done
+		Run(argv, output, "n\n");
+	}
+	if (!ReadPkgmanPlan(output, changes)) {
+		run.AddString("error", PkgmanReason(output).c_str());
+		return;
+	}
+	for (const PkgmanChange& change : changes) {
+		run.AddInt32("kind", change.kind);
+		run.AddString("package", change.package.c_str());
+		run.AddString("version", change.version.c_str());
+		run.AddString("newVersion", change.newVersion.c_str());
+	}
+}
+
+
+void
+PlanThread(BMessenger target, BMessage run)
+{
+	run.what = MSG_PLAN;
+	AddPlan(run);
+	target.SendMessage(&run);
+}
+
+
+void
+ForgeInstallThread(BMessenger target, BMessage run, Release release)
+{
+	std::string key = run.GetString("key", "");
 
 	// assetName passed SafeFileName in PickAsset
 	std::string file = std::string(CacheDirectory().Path()) + "/" + release.assetName;
@@ -467,31 +503,35 @@ ForgeInstallThread(BMessenger target, std::string key, Release release)
 	download.join();
 
 	if (status != 0) {
+		unlink(file.c_str());
+		BMessage reply(MSG_INSTALLED);
+		reply.AddString("key", key.c_str());
 		reply.AddString("error", "The download failed.");
-	} else {
-		BMessage installing(MSG_PROGRESS);
-		installing.AddString("key", key.c_str());
-		installing.AddInt64("bytes", -1);
-		target.SendMessage(&installing);
-		output.clear();
-		if (Run({"pkgman", "install", "-y", file}, output) != 0)
-			reply.AddString("error", ("Installing failed: " + PkgmanReason(output)).c_str());
+		target.SendMessage(&reply);
+		return;
 	}
-	unlink(file.c_str());
-	target.SendMessage(&reply);
+	run.AddString("argv", "install");
+	run.AddString("argv", file.c_str());
+	run.AddString("file", file.c_str());
+	PlanThread(target, run);
 }
 
 
 void
-PkgmanThread(BMessenger target, std::vector<std::string> argv, std::vector<std::string> keys)
+PkgmanThread(BMessenger target, std::vector<std::string> argv, std::vector<std::string> keys,
+	std::string removeFile)
 {
-	std::lock_guard<std::mutex> lock(sPkgmanLock);
-	argv.insert(argv.begin(), "pkgman");
 	std::string output;
 	BMessage reply(MSG_PKGMAN_DONE);
 	for (const std::string& key : keys)
 		reply.AddString("key", key.c_str());
-	if (Run(argv, output) != 0)
-		reply.AddString("error", PkgmanReason(output).c_str());
+	{
+		std::lock_guard<std::mutex> lock(sPkgmanLock);
+		argv.insert(argv.begin(), "pkgman");
+		if (Run(argv, output) != 0)
+			reply.AddString("error", PkgmanReason(output).c_str());
+	}
+	if (!removeFile.empty())
+		unlink(removeFile.c_str());
 	target.SendMessage(&reply);
 }
