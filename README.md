@@ -96,7 +96,7 @@ host; `src/app` is the Haiku interface.
 
 ## Status
 
-[Version 0.1.0](https://github.com/idumych/PowerDepot/releases/tag/v0.1.0): packages for Haiku R1/beta6 and Renku OS (x86_64) and Renku OS (arm64).
+[Version 0.2.0](https://github.com/idumych/PowerDepot/releases/tag/v0.2.0): packages for Haiku R1/beta6 and Renku OS (x86_64) and Renku OS (arm64).
 
 | Platform | State |
 |---|---|
