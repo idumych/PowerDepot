@@ -6,6 +6,9 @@ among the NAME-VERSION-REV-ARCH.hpkg files in --packages (rescanned on every req
 so dropping in a newer file publishes a new release), or the version given with --version.
 
   GET /api/v1/repos/OWNER/REPO/releases/latest      release JSON (Forgejo's shape)
+  GET /api/v1/repos/OWNER/REPO/releases/tags/TAG    the same for its tag (v<version>)
+  GET /OWNER/REPO/releases/latest                   303 to /OWNER/REPO/releases/tag/TAG,
+                                                    as Forgejo's web pages answer
   GET /OWNER/REPO/releases/download/TAG/FILE        the asset
   GET /OWNER/REPO                                   a small HTML page (html_url)
 
@@ -13,7 +16,10 @@ Asset URLs use the Host header the client sent. One line per request goes to std
 "METHOD PATH STATUS". Unknown repos and paths get 404. Python 3 stdlib only.
 
   python3 tools/fake-forge.py [--port 8765] [--bind 0.0.0.0] [--packages tests/fixture]
-                              [--repo test/hello] [--version 1.0.0]
+                              [--repo test/hello] [--version 1.0.0] [--fail-api 403]
+
+--fail-api CODE answers every API request with CODE (a rate limit, say); the web
+redirect and the downloads still work.
 """
 import argparse, json, os, re, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -69,8 +75,21 @@ class Handler(BaseHTTPRequestHandler):
         rel = release(a)
         notfound = json.dumps({"message": "Not Found"}).encode()
 
-        if path == f"/api/v1/repos{repo}/releases/latest":
+        if path.startswith("/api/") and a.fail_api:
+            return self.send(a.fail_api, json.dumps({"message": "refused"}).encode(), head=head)
+
+        if path == f"{repo}/releases/latest":
             if not rel:
+                return self.send(404, notfound, head=head)
+            self.send_response(303)
+            self.send_header("Location", f"{base}{repo}/releases/tag/v{rel[0]}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        tagged = path.startswith(f"/api/v1/repos{repo}/releases/tags/")
+        if path == f"/api/v1/repos{repo}/releases/latest" or tagged:
+            if not rel or (tagged and path.rsplit("/", 1)[1] != "v" + rel[0]):
                 return self.send(404, notfound, head=head)
             v, files = rel
             tag = "v" + v
@@ -110,6 +129,8 @@ def main():
     p.add_argument("--packages", default=os.path.join(HERE, "..", "tests", "fixture"))
     p.add_argument("--repo", default="test/hello")
     p.add_argument("--version", help="serve this version instead of the highest")
+    p.add_argument("--fail-api", type=int, default=0, metavar="CODE",
+                   help="answer every API request with this HTTP status")
     args = p.parse_args()
     args.packages = os.path.abspath(args.packages)
     args.repo = args.repo.strip("/")
