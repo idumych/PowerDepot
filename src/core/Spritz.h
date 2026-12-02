@@ -55,6 +55,11 @@ struct SpritzApp {
 									// address ("https://github.com/idumych/power-theme"),
 									// else ""
 	std::string icon;				// the icon's address, "" unless http(s)
+	// the stable channel when it follows a forge's latest release ("github-latest"
+	// or "codeberg-latest", with a safe "owner/name"), else all empty
+	std::string latestSource, latestRepo;
+	std::string latestMatch;		// its asset pattern ("name-*-{arch}.hpkg"), may be ""
+	bool latestPrerelease = false;	// prereleases count as the latest
 	std::vector<std::string> categories;	// HaikuDepotServer's codes ("audio")
 	std::vector<std::string> screenshots;	// http(s) addresses
 };

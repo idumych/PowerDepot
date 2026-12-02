@@ -8,6 +8,7 @@
 #include "Search.h"
 #include "Source.h"
 #include "Spritz.h"
+#include "SpritzLatest.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1026,6 +1027,121 @@ TestSpritz()
 }
 
 
+static void
+TestSpritzLatest()
+{
+	// the channel, from the cichéto
+	SpritzApp folio;
+	std::string error;
+	CHECK(ReadSpritzCicheto(ReadFixture("spritz-cicheto.json"), folio, error));
+	CHECK(folio.latestSource == "github-latest" && folio.latestRepo == "idumych/folio");
+	CHECK(folio.latestMatch == "folio-*-{arch}.hpkg" && !folio.latestPrerelease);
+	Source source;
+	CHECK(SpritzLatestSource(folio, source) && source.kind == Source::GitHub
+		&& source.WebUrl() == "https://github.com/idumych/folio");
+	CHECK(LatestReleasePageUrl(source) == "https://github.com/idumych/folio/releases/latest");
+	CHECK(ReleaseFeedUrl(source) == "https://github.com/idumych/folio/releases.atom");
+	CHECK(ReleaseByTagApiUrl(source, "v0.1.5")
+		== "https://api.github.com/repos/idumych/folio/releases/tags/v0.1.5");
+	CHECK(ReleaseByTagApiUrl(source, "v1/../x").empty());
+
+	SpritzApp app;
+	CHECK(ReadSpritzCicheto(R"({"id": "a.b", "name": "B", "channels": {"stable":
+		{"source": "codeberg-latest", "repo": "o/n", "match": "n-*-{arch}.hpkg",
+		"prerelease": true}}})", app, error));
+	CHECK(app.latestPrerelease && SpritzLatestSource(app, source)
+		&& source.kind == Source::Forgejo);
+	CHECK(LatestReleasePageUrl(source) == "https://codeberg.org/o/n/releases/latest");
+	CHECK(ReleaseFeedUrl(source) == "https://codeberg.org/o/n/releases.rss");
+	CHECK(ReleaseByTagApiUrl(source, "v2+x")
+		== "https://codeberg.org/api/v1/repos/o/n/releases/tags/v2%2Bx");
+	// pinned: left alone
+	CHECK(ReadSpritzCicheto(R"({"id": "a.b", "name": "B", "channels": {"stable":
+		{"source": "pinned", "repo": "o/n", "artifacts": {"x86_64": {"url": "https://x/y",
+		"sha256": "00"}}}}})", app, error));
+	CHECK(app.latestRepo.empty() && !SpritzLatestSource(app, source));
+	CHECK(ReadSpritzCicheto(R"({"id": "a.b", "name": "B", "channels": {"stable":
+		{"source": "github-latest", "repo": "o/../n"}}})", app, error));
+	CHECK(!SpritzLatestSource(app, source));
+
+	// the tag, from the redirect and the feeds
+	CHECK(TagFromReleaseUrl("https://github.com/o/n/releases/tag/v0.3.2") == "v0.3.2");
+	CHECK(TagFromReleaseUrl("https://codeberg.org/o/n/releases/tag/v17.0.2?x=1") == "v17.0.2");
+	CHECK(TagFromReleaseUrl("https://github.com/o/n/releases/tag/1.0%2Bfix") == "1.0+fix");
+	CHECK(TagFromReleaseUrl("https://github.com/o/n/releases").empty());
+	CHECK(TagFromReleaseUrl("https://github.com/o/n/releases/tag/a%2Fb").empty());
+	CHECK(TagFromReleaseUrl("https://github.com/o/n/releases/tag/x%2").empty());
+	CHECK(TagFromReleaseUrl("").empty());
+	std::string atom = R"(<?xml version="1.0"?><feed><id>tag:github.com,2008:x</id>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v1.3.4</id>
+    <link rel="alternate" type="text/html" href="https://github.com/o/n/releases/tag/v1.3.4"/>
+    <content type="html">see &lt;a href=&quot;https://github.com/o/n/releases/tag/v1.3.3&quot;</content>
+  </entry>
+  <entry><link href="https://github.com/o/n/releases/tag/v1.3.3"/></entry></feed>)";
+	CHECK(TagFromFeed(atom) == "v1.3.4");
+	std::string rss = R"(<rss><channel><link>https://codeberg.org/o/n/releases</link>
+    <item><title>v17.0.2</title>
+      <link>https://codeberg.org/o/n/releases/tag/v17.0.2</link></item>
+    <item><link>https://codeberg.org/o/n/releases/tag/v15.0.12</link></item></channel></rss>)";
+	CHECK(TagFromFeed(rss) == "v17.0.2");
+	CHECK(TagFromFeed("<feed></feed>").empty());
+	CHECK(TagFromFeed("<feed><entry><title>x</title></entry>"
+		"<entry><link href=\"https://g/o/n/releases/tag/v2\"/></entry></feed>").empty());
+
+	// the version, compared with the repository's
+	CHECK(TagVersion("v0.3.2") == "0.3.2" && TagVersion("1.2") == "1.2");
+	CHECK(TagVersion("V2.0~beta1") == "2.0~beta1" && TagVersion("7") == "7");
+	CHECK(TagVersion("1.0-beta").empty() && TagVersion("nightly").empty());
+	CHECK(TagVersion("v").empty() && TagVersion("1..2").empty() && TagVersion("1.").empty());
+	CHECK(TagVersion("release-1.0").empty() && TagVersion("1.0~").empty());
+	CHECK(NewerThanRepository("0.3.2", "0.3.1-1"));
+	CHECK(NewerThanRepository("0.10", "0.9-3"));
+	CHECK(!NewerThanRepository("0.3.1", "0.3.1-1"));
+	CHECK(!NewerThanRepository("0.3.0", "0.3.1-1"));
+	CHECK(!NewerThanRepository("1.3.0", "1.3.0~20261014-6"));
+	CHECK(!NewerThanRepository("0.3.1~beta2", "0.3.1-1"));
+	CHECK(NewerThanRepository("0.3.2~beta1", "0.3.1-1"));
+	CHECK(!NewerThanRepository("", "0.3.1-1") && !NewerThanRepository("1.0", ""));
+
+	// the asset pattern
+	CHECK(MatchPattern("folio-*-{arch}.hpkg", "x86_64") == "folio-*-x86_64.hpkg");
+	CHECK(MatchPattern("{arch}/{arch}", "arm64") == "arm64/arm64");
+	CHECK(MatchesPattern("folio-0.1.6-1-x86_64.hpkg", "folio-*-x86_64.hpkg"));
+	CHECK(!MatchesPattern("folio-0.1.6-1-arm64.hpkg", "folio-*-x86_64.hpkg"));
+	CHECK(!MatchesPattern("folio_devel-0.1.6-1-x86_64.hpkg", "folio-*-x86_64.hpkg"));
+	CHECK(MatchesPattern("a-b-c", "*") && MatchesPattern("", "*") && !MatchesPattern("a", ""));
+	CHECK(MatchesPattern("abcbc", "a*bc") && !MatchesPattern("abcb", "a*bc"));
+
+	// the catalog: Spritz Depot's packages only, and only when clearly newer
+	std::vector<Entry> catalog(4);
+	catalog[0].name = "powermix";
+	catalog[0].source = "Spritz Depot";
+	catalog[0].available = "0.3.1-1";
+	catalog[0].installed = "0.3.1-1";
+	catalog[1].name = "folio";
+	catalog[1].source = "Spritz Depot";
+	catalog[1].available = "0.1.5-1";
+	catalog[2].name = "vlc";
+	catalog[2].source = "HaikuPorts";
+	catalog[2].available = "3.0.20-1";
+	catalog[3].name = "powermix";
+	catalog[3].kind = Entry::ForgeApp;
+	catalog[3].source = "Spritz Depot";
+	catalog[3].available = "0.3.1-1";
+	CHECK(!catalog[0].UpdateAvailable());
+	std::map<std::string, std::string> versions = ApplySpritzLatest(catalog,
+		{ { "powermix", "0.3.2" }, { "folio", "0.1.5" }, { "vlc", "9.0" } });
+	CHECK(versions.size() == 1 && versions["powermix"] == "0.3.1-1");
+	CHECK(catalog[0].available == "0.3.2" && catalog[0].UpdateAvailable());
+	CHECK(catalog[1].available == "0.1.5-1" && catalog[2].available == "3.0.20-1");
+	CHECK(catalog[3].available == "0.3.1-1");
+	// installed from the release: not an update any more
+	catalog[0].installed = "0.3.2-1";
+	CHECK(!catalog[0].UpdateAvailable());
+}
+
+
 int
 main()
 {
@@ -1045,6 +1161,7 @@ main()
 	TestForgeSameName();
 	TestMatches();
 	TestSpritz();
+	TestSpritzLatest();
 	printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
 	return failures != 0;
 }

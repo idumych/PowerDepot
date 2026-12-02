@@ -213,6 +213,15 @@ ReadSpritzCicheto(const std::string& json, SpritzApp& out, std::string& error)
 			out.project = "https://github.com/" + path;
 		else if (source == "codeberg-latest")
 			out.project = "https://codeberg.org/" + path;
+		if (!out.project.empty()) {
+			out.latestSource = source;
+			out.latestRepo = path;
+			const std::string& match = channel["match"].str;
+			if (match.size() <= 200 && match.find('/') == std::string::npos)
+				out.latestMatch = match;
+			out.latestPrerelease = channel["prerelease"].type == Json::Bool
+				&& channel["prerelease"].str == "true";
+		}
 	}
 	return true;
 }
