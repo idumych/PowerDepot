@@ -242,9 +242,18 @@ public:
 };
 
 
+std::mutex&
+PackageReadLock()
+{
+	static std::mutex lock;
+	return lock;
+}
+
+
 PackageApp
 ReadPackageApp(const Installed& package, float size, float smallSize)
 {
+	std::lock_guard<std::mutex> reading(PackageReadLock());
 	PackageApp app;
 	BHPKG::BNoErrorOutput quiet;
 	BHPKG::BPackageReader reader(&quiet);

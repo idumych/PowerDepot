@@ -13,6 +13,9 @@ const std::vector<std::string>& DefaultApps();
 // friends ignore case), or "" when it isn't a project address.
 std::string AddressKey(const std::string& address);
 
+// True for an app Power Depot replaces (PowerUp): dropped from the list it takes over.
+bool IsReplacedApp(const std::string& address);
+
 // True when address is one of DefaultApps().
 bool IsDefaultApp(const std::string& address);
 

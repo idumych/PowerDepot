@@ -111,7 +111,7 @@ FileSize(const std::string& path)
 static std::vector<std::string>
 CurlFor(const std::string& url, std::vector<std::string> options)
 {
-	std::vector<std::string> argv = { "curl", "-g" };
+	std::vector<std::string> argv = { "curl", "-g", "-A", kUserAgent };
 	argv.insert(argv.end(), options.begin(), options.end());
 	if (url.compare(0, 8, "https://") == 0)
 		argv.insert(argv.end(), { "--proto", "=https", "--proto-redir", "=https" });
@@ -303,6 +303,7 @@ public:
 static std::string
 ReadPackageIcon(const std::string& path, const std::string& dir)
 {
+	std::lock_guard<std::mutex> reading(PackageReadLock());
 	BHPKG::BNoErrorOutput quiet;
 	BHPKG::BPackageReader reader(&quiet);
 	IconScanner scanner(reader);

@@ -148,6 +148,8 @@ Listed(const SpritzFiles& files)
 static SpritzData*
 LoadSpritz(const SpritzFiles& files)
 {
+	// not while a package is read (see PackageReadLock)
+	std::lock_guard<std::mutex> heavy(PackageReadLock());
 	SpritzData* data = new SpritzData;
 	std::string text, error;
 	if (ReadSmallFile(files.RepoInfo(), kMaxRepoInfo, text))

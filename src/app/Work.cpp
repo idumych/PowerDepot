@@ -3,6 +3,8 @@
 
 #include "Work.h"
 
+#include "Packages.h"
+
 #include <Bitmap.h>
 #include <Message.h>
 
@@ -77,11 +79,12 @@ Fetch(const std::string& url, const char* seconds, std::string& body, std::strin
 
 bool
 Download(const std::string& url, const std::string& file, const char* seconds,
-	std::string& error)
+	std::string& error, const char* maxSize)
 {
 	std::string temp = file + ".tmp", output;
-	int status = Run(Curl(url, { "-fsSL", "--max-time", seconds, "-A", kUserAgent,
-		"-o", temp }), output);
+	// files from the network are capped: HaikuDepotServer's are a few MB
+	int status = Run(Curl(url, { "-fsSL", "--max-time", seconds, "--max-filesize", maxSize,
+		"-A", kUserAgent, "-o", temp }), output);
 	if (status != 0) {
 		unlink(temp.c_str());
 		error = status == -1 ? "curl is missing" : "could not reach " + Host(url);
@@ -159,6 +162,8 @@ static std::vector<std::string>
 SourceCodes(const HdsFiles& files, const std::vector<Repository>& repositories)
 {
 	std::vector<std::string> codes;
+	// big JSON is built and freed here: not while a package is read (see PackageReadLock)
+	std::lock_guard<std::mutex> heavy(PackageReadLock());
 	std::string json, error;
 	std::vector<HdsSource> sources;
 	if (!ReadCached(files.Repository(), json) || !ReadHdsSources(json, sources, error))
@@ -176,6 +181,8 @@ SourceCodes(const HdsFiles& files, const std::vector<Repository>& repositories)
 static HdsData*
 LoadHds(const HdsFiles& files, const std::vector<std::string>& codes)
 {
+	// big JSON is built and freed here: not while a package is read (see PackageReadLock)
+	std::lock_guard<std::mutex> heavy(PackageReadLock());
 	HdsData* data = new HdsData;
 	std::string text, error;
 	if (ReadCached(files.Reference(), text))
@@ -373,7 +380,7 @@ ScreenshotThread(BMessenger target, std::string code, int width, int height)
 	struct stat st;
 	std::string error = "Not a web address.";
 	if (stat(file.c_str(), &st) == 0
-		|| (!url.empty() && Download(url, file, "60", error)))
+		|| (!url.empty() && Download(url, file, "60", error, "20M")))
 		reply.AddString("path", file.c_str());
 	else
 		reply.AddString("error", error.c_str());

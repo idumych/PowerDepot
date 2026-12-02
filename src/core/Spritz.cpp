@@ -292,6 +292,8 @@ ApplySpritz(std::vector<Entry>& catalog, const SpritzCatalog& spritz,
 			entry.categories.clear();
 		}
 		entry.title = app.name;
+		if (ours)
+			entry.source = "Spritz Depot";	// not the repository's "spritz-depot-x86_64"
 		if (!app.summary.empty())
 			entry.summary = app.summary;
 		if (!app.description.empty() && (entry.hdsKnown

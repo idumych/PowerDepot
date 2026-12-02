@@ -25,7 +25,7 @@ int Fetch(const std::string& url, const char* seconds, std::string& body, std::s
 
 // Downloads url into file (through file.tmp, so a failure keeps the old file).
 bool Download(const std::string& url, const std::string& file, const char* seconds,
-	std::string& error);
+	std::string& error, const char* maxSize = "100M");
 
 // MSG_PACKAGES with "data": a PackageData* the receiver owns.
 struct PackageData {

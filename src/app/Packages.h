@@ -10,6 +10,7 @@
 #include <package/PackageVersion.h>
 
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,13 @@ struct PackageApp {
 };
 
 // An installed package's app: its icon and Deskbar entry, each if found.
+// Held while a package file is read (ReadPackageApp, the forge icon reader) and while
+// big data is built or freed (HaikuDepotServer's and Spritz Depot's). On Haiku
+// R1/beta6 and Renku the kernel has panicked in its I/O scheduler when one thread's
+// read() filled a heap buffer while another thread's free() gave heap pages back
+// (RenkuOS/Source#836): this keeps Power Depot from doing both at once.
+std::mutex& PackageReadLock();
+
 PackageApp ReadPackageApp(const Installed& package, float size, float smallSize);
 
 // An icon from HaikuDepotServer's archive at size x size: the vector icon, else the

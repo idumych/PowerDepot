@@ -10,7 +10,7 @@ const std::vector<std::string>&
 DefaultApps()
 {
 	static const std::vector<std::string> apps = {
-		"https://github.com/idumych/powerup",
+		"https://github.com/idumych/PowerDepot",
 		"https://github.com/idumych/Powergram",
 		"https://github.com/idumych/PowerDesk",
 		"https://github.com/idumych/power-theme",
@@ -63,4 +63,12 @@ DefaultsToAdd(const std::vector<std::string>& listed, const std::vector<std::str
 			add.push_back(app);
 	}
 	return add;
+}
+
+
+bool
+IsReplacedApp(const std::string& address)
+{
+	std::string key = AddressKey(address);
+	return !key.empty() && key == AddressKey("https://github.com/idumych/powerup");
 }

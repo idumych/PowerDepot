@@ -448,6 +448,8 @@ MainWindow::LoadSettings()
 	const char* address;
 	std::vector<std::string> listed;
 	for (int32 i = 0; settings.FindString("address", i, &address) == B_OK; i++) {
+		if (IsReplacedApp(address))
+			continue;	// PowerUp, from its list: Power Depot is its successor
 		AddForgeApp(address, false, false);
 		listed.push_back(address);
 		// the last release seen, so the app shows as it was until the check answers
@@ -1596,6 +1598,8 @@ MainWindow::MessageReceived(BMessage* message)
 			HdsData* data = nullptr;
 			if (message->FindPointer("data", (void**)&data) != B_OK || data == nullptr)
 				break;
+			// the old data is freed in another thread, under PackageReadLock (Packages.h)
+			auto* oldHds = new std::map<std::string, HdsPackage>(std::move(fHds));
 			fHds = std::move(data->packages);
 			if (!data->categories.empty())
 				fCategories = std::move(data->categories);
@@ -1619,7 +1623,13 @@ MainWindow::MessageReceived(BMessage* message)
 					it = cache->erase(it);
 				}
 			}
+			auto* oldIcons = new std::map<std::string, HdsIcon>(std::move(fHdsIcons));
 			fHdsIcons = std::move(data->icons);
+			std::thread([oldHds, oldIcons] {
+				std::lock_guard<std::mutex> heavy(PackageReadLock());
+				delete oldHds;
+				delete oldIcons;
+			}).detach();
 			fHdsError = data->error;
 			fHdsLoading = data->more;
 			fHdsReceived = true;

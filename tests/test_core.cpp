@@ -337,6 +337,10 @@ static void
 TestDefaults()
 {
 	CHECK(DefaultApps().size() == 9);
+	CHECK(IsDefaultApp("https://github.com/idumych/powerdepot"));
+	CHECK(!IsDefaultApp("https://github.com/idumych/powerup"));
+	CHECK(IsReplacedApp("https://github.com/IDUMYCH/PowerUp"));
+	CHECK(!IsReplacedApp("https://github.com/idumych/PowerDepot"));
 	CHECK(AddressKey("github.com/idumych/PowerVM/releases") == "https://github.com/idumych/powervm");
 	CHECK(AddressKey("not an address").empty());
 	CHECK(IsDefaultApp("https://github.com/IDUMYCH/powersnitch"));
