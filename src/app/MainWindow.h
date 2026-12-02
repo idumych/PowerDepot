@@ -10,6 +10,7 @@
 #include <Window.h>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -95,6 +96,7 @@ private:
 	ForgeApp* FindForge(const std::string& address);
 	void Select(const std::string& key);
 
+	void AskLatest(const Entry& entry);	// a Spritz Depot app's latest release
 	void AddForgeApp(const char* address, bool check, bool install);
 	void Check(ForgeApp& app);
 	void Install(const Entry& entry);
@@ -138,6 +140,13 @@ private:
 	std::map<std::string, HdsIcon> fEntryIcons;
 	std::map<std::string, AppInfo> fApps;
 	SpritzState fSpritz;			// Spritz Depot's catalog and the icons sent from it
+	// Spritz Depot's apps whose forge has a newer release than its repository
+	// (SpritzLatestWork.h): the latest tags by package name, the ones asked for, and
+	// the repository's versions of the entries showing a newer release
+	std::map<std::string, std::string> fLatestTags;
+	std::set<std::string> fLatestAsked;
+	std::map<std::string, std::string> fLatestRepositoryVersions;
+	std::map<std::string, std::string> fNotices;	// by key: installed from the repository instead
 
 	// filters
 	::Show fShow = ::Show::Apps;

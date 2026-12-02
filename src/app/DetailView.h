@@ -28,6 +28,8 @@ struct DetailState {
 	bool canInstall = false, canUninstall = false, canOpen = false;
 	const char* installLabel = "Install";	// or "Update"
 	std::string categories;		// the category names, joined
+	std::string note;			// about the versions available, instead of the one
+								// available in the info line, or ""
 	BBitmap* icon = nullptr;	// large; not owned, kept alive by the window
 };
 

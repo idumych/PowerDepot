@@ -65,6 +65,15 @@ exception: its packages get their texts, icons, screenshots and categories from 
 Depot itself. A package from another repository gets them only when HaikuDepotServer
 doesn't know it and its homepage is the same project.
 
+Spritz Depot's repository keeps its own copies of its apps' packages and is rebuilt
+now and then, so right after a developer releases it can still serve the version
+before. For the Spritz Depot apps you have installed, and the one you select, Power
+Depot looks up the forge's latest release (the release page's redirect, or the
+releases feed for apps that take prereleases: not the forge's API; kept for 6 hours).
+When it's newer, the app shows the newer version and installing or updating it takes
+the package from the release (one API call to list its files); when that fails, it
+installs Spritz Depot's copy and says why.
+
 A forge app and a repository package can have the same package name without being the
 same project (the package's homepage tells). Then both are listed, the installed one
 shows as installed, and installing the other asks you to uninstall the installed one
