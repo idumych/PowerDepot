@@ -38,6 +38,8 @@
 #include "ForgeMediaWork.h"
 #include "ForgeWindows.h"
 #include "PlanWindow.h"
+#include "SpritzLatest.h"
+#include "SpritzLatestWork.h"
 #include "Work.h"
 
 using namespace BPackageKit;
@@ -541,10 +543,17 @@ MainWindow::Merge()
 {
 	fCatalog = MergeCatalog(fRepository, fInstalledRecords, fHds);
 	fSpritz.Apply(fCatalog, fRepository, BMessenger(this));
+	std::map<std::string, std::string> tagVersions;
+	for (const auto& [package, tag] : fLatestTags)
+		tagVersions[package] = TagVersion(tag);
+	fLatestRepositoryVersions = ApplySpritzLatest(fCatalog, tagVersions);
 	MergeForgeApps(fCatalog, ForgeEntries());
 	fIndex.clear();
-	for (size_t i = 0; i < fCatalog.size(); i++)
+	for (size_t i = 0; i < fCatalog.size(); i++) {
 		fIndex[Key(fCatalog[i])] = i;
+		if (!fCatalog[i].installed.empty())
+			AskLatest(fCatalog[i]);
+	}
 	RebuildRows();
 	UpdateHeader();
 	UpdateDetail();
@@ -799,6 +808,16 @@ MainWindow::UpdateDetail()
 			state.status = "To install this, first uninstall " + holder->title + " "
 				+ holder->installed + (holder->source.empty() ? "" : " from " + holder->source)
 				+ ": it has the same package name.";
+		}
+		auto notice = fNotices.find(Key(*entry));
+		if (notice != fNotices.end() && !state.error)
+			state.status = notice->second;	// the row says what's going on
+		AskLatest(*entry);
+		auto repositoryVersion = fLatestRepositoryVersions.find(entry->name);
+		if (entry->kind == Entry::RepositoryPackage
+			&& repositoryVersion != fLatestRepositoryVersions.end()) {
+			state.note = "Spritz Depot's repository has " + repositoryVersion->second
+				+ "; the newest release is " + entry->available;
 		}
 		state.canInstall = CanInstall(*entry)
 			&& (entry->installed.empty() || entry->UpdateAvailable());
@@ -1082,6 +1101,24 @@ MainWindow::LargeIcon(const Entry& entry)
 
 // ── Actions ──
 
+/*!	Checks whether the forge an entry from Spritz Depot's repository follows has a
+	newer release than the repository (once a session; the answer is cached for
+	hours): for the installed ones and the one selected only.
+*/
+void
+MainWindow::AskLatest(const Entry& entry)
+{
+	if (entry.kind != Entry::RepositoryPackage || entry.source != "Spritz Depot"
+		|| fLatestAsked.count(entry.name) > 0)
+		return;
+	const SpritzApp* app = fSpritz.Find(entry.name);
+	if (app == nullptr || app->latestRepo.empty())
+		return;
+	fLatestAsked.insert(entry.name);
+	CheckSpritzLatest(BMessenger(this), entry.name, *app);
+}
+
+
 void
 MainWindow::AddForgeApp(const char* address, bool check, bool install)
 {
@@ -1142,7 +1179,22 @@ MainWindow::Install(const Entry& entry)
 	action = Action();
 	action.busy = true;
 	action.verb = update ? "Updating" : "Installing";
-	if (entry.kind == Entry::ForgeApp) {
+	fNotices.erase(key);
+	auto repositoryVersion = fLatestRepositoryVersions.find(entry.name);
+	const SpritzApp* spritzApp = fSpritz.Find(entry.name);
+	SpritzReleaseInstall release;
+	if (entry.kind == Entry::RepositoryPackage
+		&& repositoryVersion != fLatestRepositoryVersions.end() && spritzApp != nullptr
+		&& SpritzLatestForge(*spritzApp, release.source)) {
+		// Spritz Depot's repository is behind the forge: the release's package, or
+		// the repository's when it can't be had (SpritzReleaseInstallThread)
+		release.tag = fLatestTags[entry.name];
+		release.match = spritzApp->latestMatch;
+		release.package = entry.name;
+		release.repositoryVersion = repositoryVersion->second;
+		action.text = "Waiting" B_UTF8_ELLIPSIS;
+		std::thread(SpritzReleaseInstallThread, BMessenger(this), run, release).detach();
+	} else if (entry.kind == Entry::ForgeApp) {
 		// downloaded first; its plan follows (ForgeInstallThread)
 		ForgeApp* app = FindForge(entry.address);
 		action.text = "Waiting" B_UTF8_ELLIPSIS;
@@ -1191,7 +1243,9 @@ MainWindow::UpdateAll()
 	for (const Entry& entry : fCatalog) {
 		if (!AppUpdate(entry))
 			continue;
-		(entry.kind == Entry::ForgeApp ? forge : packages).push_back(&entry);
+		// a Spritz Depot app with a newer release than its repository too: alone
+		(entry.kind == Entry::ForgeApp || fLatestRepositoryVersions.count(entry.name) > 0
+			? forge : packages).push_back(&entry);
 	}
 	for (const Entry* entry : forge)
 		Install(*entry);
@@ -1446,6 +1500,7 @@ MainWindow::MessageReceived(BMessage* message)
 			if (fRefreshing)
 				break;
 			fRefreshing = true;
+			fLatestAsked.clear();	// asked again, answered from the cache for hours
 			for (ForgeApp& app : fForge)
 				Check(app);
 			std::thread(PackagesThread, BMessenger(this), true, true).detach();
@@ -1691,6 +1746,29 @@ MainWindow::MessageReceived(BMessage* message)
 			Merge();	// ForgeEntries() has the new screenshots
 			break;
 
+		case MSG_SPRITZ_LATEST:
+		{
+			std::string package = message->GetString("package", "");
+			std::string tag = message->GetString("tag", "");
+			auto known = fLatestTags.find(package);
+			if (tag.empty() || (known != fLatestTags.end() && known->second == tag))
+				break;
+			fLatestTags[package] = tag;
+			Merge();
+			break;
+		}
+
+		case MSG_SPRITZ_FALLBACK:
+		{
+			std::string key = message->GetString("key", "");
+			fNotices[key] = message->GetString("notice", "");
+			auto action = fActions.find(key);
+			if (action != fActions.end() && action->second.busy)
+				action->second.text = "Preparing" B_UTF8_ELLIPSIS;
+			UpdateEntry(key);
+			break;
+		}
+
 		case MSG_PROGRESS:
 		{
 			std::string key = message->GetString("key", "");
@@ -1698,6 +1776,8 @@ MainWindow::MessageReceived(BMessage* message)
 			if (action == fActions.end() || !action->second.busy)
 				break;
 			action->second.bytes = message->GetInt64("bytes", -1);
+			if (message->HasInt64("total"))
+				action->second.total = message->GetInt64("total", 0);
 			if (action->second.bytes < 0) {
 				const Entry* entry = Find(key);
 				action->second.text = entry != nullptr && !entry->installed.empty()

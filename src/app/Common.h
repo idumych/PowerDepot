@@ -51,6 +51,10 @@ enum {
 	MSG_ENTRY_ICON = 'eicn',
 	MSG_SPRITZ = 'sprz',		// Spritz Depot's catalog (SpritzSync.h: SpritzData*)
 	MSG_FORGE_MEDIA = 'fmed',	// a forge app's screenshots (ForgeMediaWork.h)
+	// a Spritz Depot app's latest release, and an install from Spritz Depot's
+	// repository instead of it (SpritzLatestWork.h)
+	MSG_SPRITZ_LATEST = 'sprl',
+	MSG_SPRITZ_FALLBACK = 'sprf',
 
 	// the forge windows
 	MSG_ADDRESS_CHANGED = 'adch',

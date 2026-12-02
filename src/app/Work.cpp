@@ -507,7 +507,7 @@ ForgeInstallThread(BMessenger target, BMessage run, Release release)
 		// the package ForgeMediaThread read the icon from, if it kept it
 		status = TakeForgePackage(release, file) ? 0
 			: Run(Curl(release.assetUrl, { "-fsSL", "--max-time", "600",
-				"-A", kUserAgent, "-o", file }), output);
+				"--max-filesize", "1G", "-A", kUserAgent, "-o", file }), output);
 		done = true;
 	});
 	while (!done) {

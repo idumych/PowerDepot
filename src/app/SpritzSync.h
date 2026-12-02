@@ -33,6 +33,13 @@ public:
 	// Takes MSG_SPRITZ's data; false when it has none.
 	bool Receive(BMessage* message);
 
+	// The app whose package is package, nullptr when there's none.
+	const SpritzApp* Find(const std::string& package) const
+	{
+		auto it = fData.catalog.apps.find(package);
+		return it != fData.catalog.apps.end() ? &it->second : nullptr;
+	}
+
 	// ApplySpritz() on catalog, then MSG_ENTRY_ICON to window for each package it
 	// applied to that hasn't had its icon yet.
 	void Apply(std::vector<Entry>& catalog, const std::vector<PackageRecord>& repository,

@@ -18,7 +18,7 @@ CORE     += src/core/ForgeMedia.cpp
 SRCS     := $(CORE) src/app/App.cpp src/app/Common.cpp src/app/DetailView.cpp \
             src/app/ForgeWindows.cpp src/app/MainWindow.cpp src/app/Packages.cpp src/app/PlanWindow.cpp \
             src/app/Work.cpp \
-            src/app/SpritzSync.cpp
+            src/app/SpritzSync.cpp src/app/SpritzLatestWork.cpp
 SRCS     += src/app/ForgeMediaWork.cpp
 LIBS     := -lbe -lpackage -lcolumnlistview -ltranslation -lz
 

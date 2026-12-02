@@ -324,12 +324,13 @@ DetailView::Set(const Entry* entry, const DetailState& state)
 			info += " · ";
 		info += part;
 	};
-	if (!entry->installed.empty() && entry->UpdateAvailable())
+	if (!entry->installed.empty() && entry->UpdateAvailable() && state.note.empty())
 		add("Installed " + entry->installed + ", " + entry->available + " available");
 	else if (!entry->installed.empty())
 		add("Installed " + entry->installed);
-	else
+	else if (state.note.empty())
 		add(entry->available);
+	add(state.note);
 	if (entry->size > 0)
 		add(Megabytes(entry->size));
 	add(entry->source);
