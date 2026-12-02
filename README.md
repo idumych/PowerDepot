@@ -4,7 +4,7 @@ Finds, installs and updates apps on Haiku and Renku OS, from the system's packag
 repositories and from developers' own releases on GitHub, GitLab and Codeberg.
 It's an alternative to HaikuDepot, and it replaces PowerUp.
 
-![Power Depot's window: apps from HaikuPorts with their icons, 0 A.D. selected, showing its rating, size, category and a screenshot](docs/screenshots/haiku-main-window.png)
+![Power Depot's window: apps from HaikuPorts and Spritz Depot with their icons, 0 A.D. selected, showing its rating, size, category and a screenshot](docs/screenshots/haiku-main-window.png)
 
 ## What it does
 
@@ -36,6 +36,10 @@ It's an alternative to HaikuDepot, and it replaces PowerUp.
 ![Featured games, with 2048 selected: its rating, size and a screenshot](docs/screenshots/haiku-featured-games.png)
 
 ![Installed packages, with the ones that can be updated marked, and BePDF selected with its Open and Uninstall buttons](docs/screenshots/haiku-installed.png)
+
+![PowerMix, an app followed on GitHub and not installed yet: its own icon from its release package and the screenshots from its README](docs/screenshots/haiku-forge-app.png)
+
+![Folio from Spritz Depot's repository, with its icon, description, category and screenshots from Spritz Depot](docs/screenshots/haiku-spritz-depot-app.png)
 
 ## Replacing PowerUp
 
