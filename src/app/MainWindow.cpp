@@ -816,8 +816,9 @@ MainWindow::UpdateDetail()
 		auto repositoryVersion = fLatestRepositoryVersions.find(entry->name);
 		if (entry->kind == Entry::RepositoryPackage
 			&& repositoryVersion != fLatestRepositoryVersions.end()) {
-			state.note = "Spritz Depot's repository has " + repositoryVersion->second
-				+ "; the newest release is " + entry->available;
+			// the line starts with the newest version already
+			state.note = "newest release; Spritz Depot's repository has "
+				+ repositoryVersion->second;
 		}
 		state.canInstall = CanInstall(*entry)
 			&& (entry->installed.empty() || entry->UpdateAvailable());
