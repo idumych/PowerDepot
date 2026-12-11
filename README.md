@@ -1,5 +1,7 @@
 # Power Depot
 
+![PowerDepot: Every app, one window. Screenshots of the installed packages with updates, an app followed on GitHub, the featured games and the main window on Haiku](docs/hero.png)
+
 Finds, installs and updates apps on Haiku and Renku OS, from the system's package
 repositories and from developers' own releases on GitHub, GitLab and Codeberg.
 It's an alternative to HaikuDepot, and it replaces PowerUp.

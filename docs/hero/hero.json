@@ -1,0 +1,14 @@
+{
+  "name": "PowerDepot",
+  "title": ["Every app,", "one window."],
+  "subtitle": ["Find, install and update apps on Haiku and Renku OS,", "from repositories and developers' own releases."],
+  "chips": [["Renku OS", ".hpkg"], ["Haiku", ".hpkg"], ["HaikuDepotServer", "ratings"], ["GitHub", "GitLab · Codeberg"]],
+  "footer": "repositories  ·  forge releases  ·  updates",
+  "style": "beos",
+  "cards": [
+    {"path": "../screenshots/haiku-installed.png", "caption": "Installed and updates", "crop": [0, 22, 872, 674], "x": 585, "y": 46, "width": 310, "angle": 3},
+    {"path": "../screenshots/haiku-forge-app.png", "caption": "An app from GitHub", "crop": [0, 22, 872, 674], "x": 925, "y": 26, "width": 320, "angle": -4},
+    {"path": "../screenshots/haiku-featured-games.png", "caption": "Featured games", "crop": [0, 22, 872, 674], "x": 600, "y": 345, "width": 270, "angle": -3},
+    {"path": "../screenshots/haiku-main-window.png", "caption": "Power Depot · Haiku", "crop": [0, 22, 872, 674], "x": 815, "y": 235, "width": 400, "angle": 2}
+  ]
+}
