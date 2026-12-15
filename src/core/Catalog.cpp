@@ -1,9 +1,12 @@
 #include "Catalog.h"
+#include "Defaults.h"
 #include "Source.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
+#include <strings.h>
 #include <sstream>
 
 
@@ -141,6 +144,8 @@ FromRecord(const PackageRecord& r)
 	e.source = r.repository;
 	e.size = r.size;
 	e.urls = r.urls;
+	if (!r.copyrights.empty())
+		e.author = CopyrightHolder(r.copyrights[0]);
 	return e;
 }
 
@@ -200,6 +205,9 @@ MergeCatalog(const std::vector<PackageRecord>& repository,
 			e.ratingCount = p.ratingCount;
 			e.desktop = p.desktop;
 			e.prominence = p.prominence;
+			// HDS's version is the newest it knows; another version's date would mislead
+			if (p.version == e.available)
+				e.date = p.date;
 		}
 		entries.push_back(std::move(e));
 	}
@@ -258,6 +266,8 @@ MergeForgeApps(std::vector<Entry>& catalog, const std::vector<Entry>& forgeApps)
 				entry.summary = other.summary;
 			if (entry.description.empty())
 				entry.description = other.description;
+			if (entry.date == 0 && entry.available == other.available)
+				entry.date = other.date;
 			if (other.hdsKnown) {
 				if (!other.title.empty())
 					entry.title = other.title;
@@ -286,6 +296,36 @@ MergeForgeApps(std::vector<Entry>& catalog, const std::vector<Entry>& forgeApps)
 }
 
 
+std::string
+CopyrightHolder(const std::string& copyright)
+{
+	std::string s = copyright;
+	// the words and signs before the name, then the years ("2015-2021, ")
+	for (bool more = true; more; ) {
+		more = false;
+		size_t start = s.find_first_not_of(" \t,;-");
+		s.erase(0, start == std::string::npos ? s.size() : start);
+		for (const char* prefix : { "copyright", "(c)", "\xc2\xa9" }) {
+			size_t n = strlen(prefix);
+			if (s.size() >= n && strncasecmp(s.c_str(), prefix, n) == 0) {
+				s.erase(0, n);
+				more = true;
+			}
+		}
+		size_t digits = 0;
+		while (digits < s.size() && isdigit((unsigned char)s[digits]))
+			digits++;
+		if (digits == 4 && (s.size() == 4 || !isalpha((unsigned char)s[4]))) {
+			s.erase(0, 4);
+			more = true;
+		}
+	}
+	while (!s.empty() && isspace((unsigned char)s.back()))
+		s.pop_back();
+	return s;
+}
+
+
 bool
 Matches(const Entry& entry, Show show, const std::string& category,
 	const std::string& query)
@@ -308,6 +348,12 @@ Matches(const Entry& entry, Show show, const std::string& category,
 			break;
 		case Show::Updates:
 			if (!entry.UpdateAvailable())
+				return false;
+			break;
+		case Show::PowerApps:
+			// a forge app's address, or a repository package's homepage (Spritz Depot's)
+			if (!IsDefaultApp(entry.address)
+				&& std::none_of(entry.urls.begin(), entry.urls.end(), IsDefaultApp))
 				return false;
 			break;
 	}

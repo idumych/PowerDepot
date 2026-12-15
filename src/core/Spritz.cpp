@@ -191,6 +191,7 @@ ReadSpritzCicheto(const std::string& json, SpritzApp& out, std::string& error)
 	}
 	out.summary = Trimmed(Cut(j["summary"].str, 400));
 	out.description = Trimmed(Cut(j["description"].str, 20000));
+	out.author = Trimmed(Cut(j["author"]["name"].str, 100));
 	if (SafeWebUrl(j["homepage"].str))
 		out.homepage = j["homepage"].str;
 	if (SafeWebUrl(j["icon"].str))
@@ -297,6 +298,7 @@ ApplySpritz(std::vector<Entry>& catalog, const SpritzCatalog& spritz,
 			// HaikuDepotServer's data is by name: another repository's package
 			entry.rating = -1;
 			entry.ratingCount = 0;
+			entry.date = 0;
 			entry.screenshots.clear();
 			entry.categories.clear();
 		}
@@ -310,6 +312,8 @@ ApplySpritz(std::vector<Entry>& catalog, const SpritzCatalog& spritz,
 			entry.description = app.description;
 		if (!app.categories.empty())
 			entry.categories = app.categories;
+		if (!app.author.empty())
+			entry.author = app.author;
 		if (!app.screenshots.empty()) {
 			entry.screenshots.clear();
 			for (const std::string& url : app.screenshots) {

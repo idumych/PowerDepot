@@ -297,7 +297,7 @@ public:
 				}
 				fPreview->Set(nullptr, "Looking up the latest release" B_UTF8_ELLIPSIS);
 				std::thread(CheckThread, BMessenger(this), std::string(fAddress->Text()),
-					source).detach();
+					source, Release()).detach();
 				break;
 			}
 
@@ -490,7 +490,7 @@ public:
 				fPreviewAddress = item->fProject.source.WebUrl();
 				fPreview->Set(nullptr, "Looking up the latest release" B_UTF8_ELLIPSIS);
 				std::thread(CheckThread, BMessenger(this), fPreviewAddress,
-					item->fProject.source).detach();
+					item->fProject.source, Release()).detach();
 				break;
 			}
 

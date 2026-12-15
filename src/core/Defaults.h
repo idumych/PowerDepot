@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-// The PowerUp author's Power apps, added for every user (new and existing) unless
+// The PowerUp author's Renku apps (Show ▸ Power apps), added for every user (new and existing) unless
 // they removed them. A new app added here reaches existing users at their next launch.
 const std::vector<std::string>& DefaultApps();
 

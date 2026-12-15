@@ -40,7 +40,12 @@ struct Release {
 	std::string assetName, assetUrl;
 	std::string package, version;	// from assetName: NAME-VERSION-ARCH.hpkg
 	long long size = 0;				// bytes; 0 when the forge doesn't say (GitLab)
+	long long date = 0;				// published, seconds since 1970 UTC; 0 when unknown
 };
+
+// "2026-12-14T18:15:47Z" (or with an offset, "+01:00") -> seconds since 1970 UTC;
+// 0 when it isn't such a time.
+long long ParseIsoTime(const std::string& text);
 
 // Reads a forge's "latest release" JSON and picks the package for arch (and,
 // among several, the one named like project). The package's address must be https,

@@ -13,7 +13,8 @@ It's an alternative to HaikuDepot, and it replaces PowerUp.
 - **One list of everything:** every package in the repositories `pkgman` uses,
   with the titles, descriptions, icons, screenshots, ratings and categories
   [HaikuDepotServer](https://depot.haiku-os.org) has for them, plus the apps you
-  follow on code forges.
+  follow on code forges. Each row shows who made it (the forge project's owner, else
+  the package's copyright holder) and when its newest version came out.
 - **Search and filters:** the list filters as you type. Show picks Featured, Apps,
   All packages, Installed or Updates; the category menu narrows it further. The
   sort, column widths, filters and window size are remembered.
@@ -31,9 +32,10 @@ It's an alternative to HaikuDepot, and it replaces PowerUp.
   `https://github.com/idumych/PowerVM`, with File ▸ Add app from a forge…, or search
   GitHub, GitLab and Codeberg for apps made for Haiku and Renku with File ▸ Find apps
   on forges…. Power Depot reads the project's latest release, picks the `.hpkg` for
-  this computer's architecture and installs it. The Power apps (PowerUp, Powergram,
-  PowerDesk, Power Theme, PowerVM, PowerSnitch, PowerMix, PowerPaint and PowerPlay)
-  are listed from the start; one you remove stays removed.
+  this computer's architecture and installs it. The author's Renku apps (the Power
+  apps, plus Envoi, Basilisk, VLC Reborn, xine, Gobe Productive, Folio, Sheath, BeSame,
+  be-ivpn, Testomatic and Awase) are listed from the start, together under
+  Show ▸ Power apps; one you remove stays removed.
 
 ![Featured games, with 2048 selected: its rating, size and a screenshot](docs/screenshots/haiku-featured-games.png)
 
@@ -55,7 +57,7 @@ removed, from `~/config/settings/PowerUp`.
 |---|---|
 | Packages, versions, what's installed | the package kit: the repositories `pkgman` is set up with |
 | Titles, descriptions, icons, screenshots, ratings, categories | HaikuDepotServer's public data, the files HaikuDepot downloads, kept in `~/config/cache/PowerDepot` and fetched again once a day |
-| Apps from forges | the GitHub, GitLab and Forgejo/Gitea release APIs; each app's icon from its release package (read without installing it, once per release) and its screenshots from its README (fetched once a day), kept in `~/config/cache/PowerDepot/forge` |
+| Apps from forges | the GitHub, GitLab and Forgejo/Gitea release APIs (on GitHub and Forgejo only when the release page's redirect names a new tag); each app's icon from its release package (read without installing it, once per release) and its screenshots from its README (fetched once a day), kept in `~/config/cache/PowerDepot/forge` |
 | Titles, descriptions, icons, screenshots and categories of [Spritz Depot](https://spritzdepot.desktoponfire.com)'s packages | Spritz Depot's repository page and its apps' cichétos, kept in `~/config/cache/PowerDepot/spritz` and fetched again once a day |
 
 HaikuDepotServer only knows the repositories it lists (HaikuPorts, BeSly, FatElk and a

@@ -74,6 +74,7 @@ ReadHdsPackages(const std::string& json, const std::string& arch,
 			p.description = (*best)["description"].str;
 			p.version = bestVersion;
 			p.size = atoll((*best)["payloadLength"].str.c_str());
+			p.date = atoll((*best)["createTimestamp"].str.c_str()) / 1000;
 		}
 		for (const Json& c : item["pkgCategories"].items)
 			p.categories.push_back(c["code"].str);

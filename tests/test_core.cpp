@@ -112,12 +112,14 @@ static void
 TestRelease()
 {
 	const char* github = R"({"tag_name": "v0.3.1", "html_url": "https://github.com/a/b/releases/tag/v0.3.1",
+		"published_at": "2026-12-14T18:15:47Z",
 		"assets": [{"name": "b-0.3.1-1-x86_64.hpkg", "size": 1900000,
 		"browser_download_url": "https://github.com/a/b/releases/download/v0.3.1/b-0.3.1-1-x86_64.hpkg"}]})";
 	Release r;
 	std::string e;
 	CHECK(ReadRelease(Source::GitHub, github, "x86_64", r, e));
 	CHECK(r.tag == "v0.3.1" && r.package == "b" && r.version == "0.3.1-1" && r.size == 1900000);
+	CHECK(r.date == 1797272147);
 	CHECK(r.assetUrl.find("/download/v0.3.1/") != std::string::npos);
 	CHECK(!ReadRelease(Source::GitHub, github, "arm64", r, e) && e.find("arm64") != std::string::npos);
 
@@ -126,7 +128,14 @@ TestRelease()
 		"direct_asset_url": "https://gitlab.com/g/p/-/releases/1.0/downloads/p.hpkg"}]}})";
 	CHECK(ReadRelease(Source::GitLab, gitlab, "x86_64", r, e));
 	CHECK(r.assetUrl == "https://gitlab.com/g/p/-/releases/1.0/downloads/p.hpkg");
-	CHECK(r.page == "https://gitlab.com/g/p/-/releases/1.0" && r.size == 0);
+	CHECK(r.page == "https://gitlab.com/g/p/-/releases/1.0" && r.size == 0 && r.date == 0);
+
+	CHECK(ParseIsoTime("1970-01-01T00:00:00Z") == 0);
+	CHECK(ParseIsoTime("2000-03-01T00:00:00Z") == 951868800);		// after a leap day
+	CHECK(ParseIsoTime("2026-12-14T19:15:47.123+01:00") == 1797272147);
+	CHECK(ParseIsoTime("2026-12-14") == 0);
+	CHECK(ParseIsoTime("2026-12-14T18:15:47") == 0);				// no zone
+	CHECK(ParseIsoTime("") == 0);
 
 	CHECK(!ReadRelease(Source::GitHub, R"({"message": "Not Found"})", "x86_64", r, e));
 	CHECK(!ReadRelease(Source::GitHub, "<html>", "x86_64", r, e));
@@ -337,7 +346,7 @@ TestSearch()
 static void
 TestDefaults()
 {
-	CHECK(DefaultApps().size() == 9);
+	CHECK(DefaultApps().size() == 24);
 	CHECK(IsDefaultApp("https://github.com/idumych/powerdepot"));
 	CHECK(!IsDefaultApp("https://github.com/idumych/powerup"));
 	CHECK(IsReplacedApp("https://github.com/IDUMYCH/PowerUp"));
@@ -348,15 +357,15 @@ TestDefaults()
 	CHECK(!IsDefaultApp("https://github.com/someone/powersnitch"));
 
 	// a new user gets all of them
-	CHECK(DefaultsToAdd({}, {}).size() == 9);
+	CHECK(DefaultsToAdd({}, {}).size() == DefaultApps().size());
 	// listed ones (any spelling) aren't added twice
 	std::vector<std::string> add = DefaultsToAdd(
 		{"https://github.com/idumych/POWERSNITCH", "https://github.com/x/y"}, {});
-	CHECK(add.size() == 8);
+	CHECK(add.size() == DefaultApps().size() - 1);
 	CHECK(std::find(add.begin(), add.end(), "https://github.com/idumych/powersnitch") == add.end());
 	// removed ones stay removed
 	add = DefaultsToAdd({}, {AddressKey("https://github.com/idumych/powermix")});
-	CHECK(add.size() == 8);
+	CHECK(add.size() == DefaultApps().size() - 1);
 	CHECK(std::find(add.begin(), add.end(), "https://github.com/idumych/powermix") == add.end());
 	// all listed: nothing to add
 	CHECK(DefaultsToAdd(DefaultApps(), {}).empty());
@@ -473,7 +482,8 @@ static const char* kHdsPackages = R"({"info": {"agent": "hds"}, "items": [
 				"description": "d", "payloadLength": 10},
 			{"major": "1", "minor": "0", "micro": "0", "preRelease": "beta1.5", "revision": 2,
 				"architectureCode": "x86_64", "title": "Medo", "summary": "A media editor",
-				"description": "Edits video.", "payloadLength": 1377869},
+				"description": "Edits video.", "payloadLength": 1377869,
+				"createTimestamp": 1715700429086},
 			{"major": "2", "revision": 1, "architectureCode": "source", "title": "Src",
 				"summary": "", "description": "", "payloadLength": 5}]},
 	{"name": "scons", "isDesktop": false, "isNativeDesktop": false, "prominenceOrdering": 1000,
@@ -496,6 +506,7 @@ TestHds()
 	const HdsPackage& medo = packages["medo"];
 	CHECK(medo.version == "1.0.0~beta1.5-2" && medo.title == "Medo");
 	CHECK(medo.summary == "A media editor" && medo.size == 1377869);
+	CHECK(medo.date == 1715700429);
 	CHECK(medo.rating > 4.32 && medo.rating < 4.34 && medo.ratingCount == 3);
 	CHECK(medo.desktop && medo.nativeDesktop && medo.prominence == 100);
 	CHECK(medo.categories == std::vector<std::string>({"audio", "video"}));
@@ -822,6 +833,33 @@ TestForgeSameName()
 
 
 static void
+TestAuthor()
+{
+	CHECK(CopyrightHolder("2015 Markus Himmel") == "Markus Himmel");
+	CHECK(CopyrightHolder("Copyright (C) 2016-2021, HaikuArchives Team ") == "HaikuArchives Team");
+	CHECK(CopyrightHolder("\xc2\xa9 2001 - 2003 Be Inc.") == "Be Inc.");
+	CHECK(CopyrightHolder("2026 the Testomatic authors") == "the Testomatic authors");
+	CHECK(CopyrightHolder("3D Realms") == "3D Realms");
+	CHECK(CopyrightHolder("1999-2002") == "");
+
+	PackageRecord r;
+	r.name = "2048";
+	r.version = "1.1.1-1";
+	r.copyrights = {"2015 Markus Himmel", "2016-2021 HaikuArchives Team"};
+	HdsPackage p;
+	p.name = "2048";
+	p.version = "1.1.1-1";
+	p.date = 1700000000;
+	std::vector<Entry> c = MergeCatalog({r}, {}, {{"2048", p}});
+	CHECK(c.size() == 1 && c[0].author == "Markus Himmel" && c[0].date == 1700000000);
+	// HDS's newest version isn't the repository's: no date
+	p.version = "1.2-1";
+	c = MergeCatalog({r}, {}, {{"2048", p}});
+	CHECK(c[0].date == 0);
+}
+
+
+static void
 TestMatches()
 {
 	Entry e;
@@ -849,6 +887,13 @@ TestMatches()
 	CHECK(Matches(e, Show::AllPackages, "", ""));
 	e.kind = Entry::ForgeApp;
 	CHECK(Matches(e, Show::Apps, "", ""));
+	CHECK(!Matches(e, Show::PowerApps, "", ""));
+	e.address = "https://github.com/idumych/PowerMix";
+	CHECK(Matches(e, Show::PowerApps, "", ""));
+	e.address.clear();
+	e.urls = {"https://github.com/idumych/powermix"};	// a repository package's homepage
+	CHECK(Matches(e, Show::PowerApps, "", ""));
+	e.urls.clear();
 
 	CHECK(Matches(e, Show::AllPackages, "video", ""));
 	CHECK(!Matches(e, Show::AllPackages, "games", ""));
@@ -930,6 +975,7 @@ TestSpritz()
 	std::string error;
 	CHECK(ReadSpritzCicheto(ReadFixture("spritz-cicheto.json"), folio, error));
 	CHECK(folio.id == "io.github.idumych.folio" && folio.name == "Folio");
+	CHECK(folio.author == "idumych");
 	CHECK(folio.summary.find("OneNote-style") == 0);
 	CHECK(folio.description.find("\n\n") != std::string::npos);
 	CHECK(folio.homepage == "https://github.com/idumych/folio");
@@ -1159,6 +1205,7 @@ main()
 	TestLooksLikeApp();
 	TestCatalog();
 	TestForgeSameName();
+	TestAuthor();
 	TestMatches();
 	TestSpritz();
 	TestSpritzLatest();

@@ -23,6 +23,7 @@ struct PackageRecord {
 	int providesApp = -1;			// provides an "app:" resolvable (has an app): 1 or 0,
 									// -1 when unknown
 	std::vector<std::string> urls;	// its homepage and source URLs, from its package info
+	std::vector<std::string> copyrights;	// "2015 Markus Himmel", as the package lists them
 };
 
 struct Entry {
@@ -33,6 +34,10 @@ struct Entry {
 	std::string summary, description;
 	std::string source;				// repository name, or the forge ("GitHub")
 	std::string address;			// ForgeApp: the project's web address
+	std::string author;				// the forge project's owner, Spritz Depot's author, else
+									// the package's first copyright holder; "" when unknown
+	long long date = 0;				// when the newest version came out (seconds since
+									// 1970 UTC): HDS's or the forge release's; 0 when unknown
 	std::string available;			// newest version offered, "" when unknown
 	std::string installed;			// "" when not installed
 	std::vector<std::string> categories;
@@ -79,9 +84,14 @@ std::vector<Entry> MergeCatalog(const std::vector<PackageRecord>& repository,
 // counts for the entry it belongs to: the repository's when the installed package shares
 // a URL with it and isn't the forge project, else the forge app's. The caller fills each
 // forge app's installed version by package name.
+// Who a copyright line names: "Copyright (C) 2015-2021, Markus Himmel" -> "Markus Himmel".
+// "" when it's only years.
+std::string CopyrightHolder(const std::string& copyright);
+
 void MergeForgeApps(std::vector<Entry>& catalog, const std::vector<Entry>& forgeApps);
 
-enum class Show { Featured, Apps, AllPackages, Installed, Updates };
+// PowerApps last: the settings keep the number
+enum class Show { Featured, Apps, AllPackages, Installed, Updates, PowerApps };
 
 // The window's filter: what to show, a category code ("" for all) and the search
 // text (every word must appear in the name, title or summary, case aside; the

@@ -56,6 +56,8 @@ Record(const BPackageInfo& info)
 	for (const BStringList* list : { &info.URLList(), &info.SourceURLList() })
 		for (int32 i = 0; i < list->CountStrings(); i++)
 			record.urls.push_back(list->StringAt(i).String());
+	for (int32 i = 0; i < info.CopyrightList().CountStrings(); i++)
+		record.copyrights.push_back(info.CopyrightList().StringAt(i).String());
 	return record;
 }
 

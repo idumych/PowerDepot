@@ -19,6 +19,21 @@ DefaultApps()
 		"https://github.com/idumych/powermix",
 		"https://github.com/idumych/PowerPaint",
 		"https://github.com/idumych/powerplay",
+		"https://github.com/idumych/powernet",
+		"https://github.com/idumych/powertorrent",
+		"https://github.com/idumych/powertube",
+		"https://github.com/idumych/PowerSnip",
+		"https://github.com/idumych/envoi",
+		"https://github.com/idumych/basilisk-haiku",
+		"https://github.com/idumych/vlc-reborn",
+		"https://github.com/idumych/xine-haiku",
+		"https://github.com/idumych/gobe-productive",
+		"https://github.com/idumych/folio",
+		"https://github.com/idumych/sheath",
+		"https://github.com/idumych/be-ivpn",
+		"https://github.com/idumych/besame",
+		"https://github.com/idumych/testomatic",
+		"https://github.com/idumych/awase",
 	};
 	return apps;
 }

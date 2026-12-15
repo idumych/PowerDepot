@@ -18,6 +18,7 @@
 #include <thread>
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -26,6 +27,7 @@
 #include "Common.h"
 #include "ForgeMediaWork.h"
 #include "Run.h"
+#include "SpritzLatest.h"
 
 static std::mutex sPkgmanLock;		// one pkgman at a time
 
@@ -390,22 +392,52 @@ ScreenshotThread(BMessenger target, std::string code, int width, int height)
 
 // ── Forges ──
 
+// The latest release's tag from the redirect of …/releases/latest (not followed),
+// or "" when there's none or the forge didn't answer.
+static std::string
+LatestTag(const Source& source)
+{
+	std::string output;
+	if (Run(Curl(LatestReleasePageUrl(source), { "-sS", "-o", "/dev/null", "--max-time",
+			"20", "-A", kUserAgent, "-w", "%{http_code} %{redirect_url}" }), output) != 0)
+		return "";
+	int code = atoi(output.c_str());
+	size_t space = output.find(' ');
+	if (code < 300 || code >= 400 || space == std::string::npos)
+		return "";
+	return TagFromReleaseUrl(output.substr(space + 1));
+}
+
+
 void
-CheckThread(BMessenger target, std::string address, Source source)
+CheckThread(BMessenger target, std::string address, Source source, Release known)
 {
 	BMessage reply(MSG_CHECKED);
 	reply.AddString("address", address.c_str());
 	std::string output, error;
 	Release release;
-	int code = Fetch(source.ApiUrl(), "60", output, error);
-	if (error.empty()) {
-		if (code == 404)
-			error = "No releases found.";
-		else if (code != 200)
-			error = "The server refused (try again later).";
-		else
-			ReadRelease(source.kind, output, POWERUP_ARCH, release, error, source.Name(),
-				source.base.compare(0, 7, "http://") == 0);
+	// GitLab has no such redirect
+	bool unchanged = !known.tag.empty() && !known.assetUrl.empty()
+		&& source.kind != Source::GitLab && LatestTag(source) == known.tag;
+	// a release remembered without its date (before Power Depot kept it) is asked
+	// for once more, and stays as it was when the API refuses
+	if (unchanged && known.date != 0)
+		release = known;
+	else {
+		int code = Fetch(source.ApiUrl(), "60", output, error);
+		if (error.empty()) {
+			if (code == 404)
+				error = "No releases found.";
+			else if (code != 200)
+				error = "The server refused (try again later).";
+			else
+				ReadRelease(source.kind, output, POWERUP_ARCH, release, error, source.Name(),
+					source.base.compare(0, 7, "http://") == 0);
+		}
+		if (!error.empty() && unchanged) {
+			release = known;
+			error.clear();
+		}
 	}
 	if (error.empty()) {
 		reply.AddString("tag", release.tag.c_str());
@@ -413,6 +445,7 @@ CheckThread(BMessenger target, std::string address, Source source)
 		reply.AddString("asset", release.assetName.c_str());
 		reply.AddString("url", release.assetUrl.c_str());
 		reply.AddInt64("size", release.size);
+		reply.AddInt64("date", release.date);
 	} else
 		reply.AddString("error", error.c_str());
 	target.SendMessage(&reply);

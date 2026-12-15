@@ -55,6 +55,7 @@ struct SpritzApp {
 									// address ("https://github.com/idumych/power-theme"),
 									// else ""
 	std::string icon;				// the icon's address, "" unless http(s)
+	std::string author;				// the cichéto's author's name
 	// the stable channel when it follows a forge's latest release ("github-latest"
 	// or "codeberg-latest", with a safe "owner/name"), else all empty
 	std::string latestSource, latestRepo;

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -268,9 +269,38 @@ ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
 	r.assetName = names[i];
 	r.assetUrl = url;
 	r.size = sizes[i];
+	r.date = ParseIsoTime(json[kind == Source::GitLab ? "released_at" : "published_at"].str);
 	SplitPackageFile(r.assetName, r.package, r.version);
 	out = r;
 	return true;
+}
+
+
+long long
+ParseIsoTime(const std::string& text)
+{
+	int y, mo, d, h, mi, s, n = 0;
+	if (sscanf(text.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d%n", &y, &mo, &d, &h, &mi, &s, &n) != 6
+		|| mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 60)
+		return 0;
+	// skip fractions of a second, then the zone: Z, +hh:mm or -hh:mm
+	const char* zone = text.c_str() + n;
+	if (*zone == '.')
+		while (isdigit((unsigned char)*++zone)) {}
+	long long offset = 0;
+	int oh, om;
+	if ((*zone == '+' || *zone == '-') && sscanf(zone + 1, "%2d:%2d", &oh, &om) == 2)
+		offset = (*zone == '+' ? 1 : -1) * (oh * 3600LL + om * 60);
+	else if (*zone != 'Z')
+		return 0;
+	// days since 1970-01-01 (Howard Hinnant's days_from_civil)
+	y -= mo <= 2;
+	long long era = (y >= 0 ? y : y - 399) / 400;
+	long long yoe = y - era * 400;
+	long long doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+	long long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	long long days = era * 146097 + doe - 719468;
+	return days * 86400 + h * 3600 + mi * 60 + s - offset;
 }
 
 

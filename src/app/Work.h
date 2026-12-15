@@ -67,8 +67,10 @@ void StopPackageApps();
 void ScreenshotThread(BMessenger target, std::string code, int width, int height);
 
 // MSG_CHECKED with "address" and the latest release ("tag", "page", "asset", "url",
-// "size") or "error".
-void CheckThread(BMessenger target, std::string address, Source source);
+// "size") or "error". known: the release seen before (empty when none); when the
+// release page's redirect still names its tag, it's the answer, without the forge's
+// rate-limited API.
+void CheckThread(BMessenger target, std::string address, Source source, Release known);
 
 // MSG_SEARCHED with "generation", "forge", "project" messages and maybe "error".
 void SearchThread(BMessenger target, int32 generation, SearchRequest request);

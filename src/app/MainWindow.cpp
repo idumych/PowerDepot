@@ -10,6 +10,7 @@
 #include <Button.h>
 #include <ColumnTypes.h>
 #include <ControlLook.h>
+#include <DateFormat.h>
 #include <File.h>
 #include <Invoker.h>
 #include <LayoutBuilder.h>
@@ -49,7 +50,8 @@ enum {
 };
 
 enum { kIconColumn, kNameColumn, kSummaryColumn, kInstalledColumn, kAvailableColumn,
-	kStatusColumn, kSourceColumn, kRelevanceColumn };
+	kStatusColumn, kSourceColumn, kRelevanceColumn, kDateColumn, kAuthorColumn };
+	// Date and Author last: saved column states know the columns by number
 
 // in the order the Status column sorts them: updates first
 enum { UpdateStatus, ErrorStatus, BusyStatus, InstalledStatus, NewerStatus,
@@ -71,6 +73,28 @@ public:
 		if (*x == '\0' || *y == '\0')
 			return (*x != '\0') - (*y != '\0');
 		return BPackageVersion(x).Compare(BPackageVersion(y));
+	}
+};
+
+
+class DateField : public BStringField {
+public:
+	DateField() : BStringField("") {}
+
+	long long fDate = 0;
+};
+
+
+// The date in the user's short format; sorts by time, unknown ones first.
+class DateColumn : public BStringColumn {
+public:
+	DateColumn(const char* title, float width)
+		: BStringColumn(title, width, width / 2, width * 3, B_TRUNCATE_END) {}
+
+	int CompareFields(BField* a, BField* b) override
+	{
+		long long x = static_cast<DateField*>(a)->fDate, y = static_cast<DateField*>(b)->fDate;
+		return (x > y) - (x < y);
 	}
 };
 
@@ -133,6 +157,8 @@ public:
 		SetField(new StatusField(), kStatusColumn);
 		SetField(new BStringField(""), kSourceColumn);
 		SetField(new BIntegerField(0), kRelevanceColumn);
+		SetField(new DateField(), kDateColumn);
+		SetField(new BStringField(""), kAuthorColumn);
 	}
 
 	std::string fKey;
@@ -190,6 +216,7 @@ private:
 
 static const struct { ::Show show; const char* label; } kShows[] = {
 	{ ::Show::Featured, "Featured" },
+	{ ::Show::PowerApps, "Power apps" },
 	{ ::Show::Apps, "Apps" },
 	{ ::Show::AllPackages, "All packages" },
 	{ ::Show::Installed, "Installed" },
@@ -207,6 +234,7 @@ ReleaseFrom(const BMessage& message)
 	release.assetName = message.GetString("asset", "");
 	release.assetUrl = message.GetString("url", "");
 	release.size = message.GetInt64("size", 0);
+	release.date = message.GetInt64("date", 0);
 	SplitPackageFile(release.assetName, release.package, release.version);
 	return release;
 }
@@ -221,6 +249,7 @@ ReleaseMessage(const Release& release)
 	message.AddString("asset", release.assetName.c_str());
 	message.AddString("url", release.assetUrl.c_str());
 	message.AddInt64("size", release.size);
+	message.AddInt64("date", release.date);
 	return message;
 }
 
@@ -305,6 +334,9 @@ MainWindow::MainWindow()
 		kRelevanceColumn);
 	// only once it's in the list: SetVisible() before AddColumn() doesn't hide it
 	fList->ColumnAt(kRelevanceColumn)->SetVisible(false);
+	fList->AddColumn(new DateColumn("Date", Em(6)), kDateColumn);
+	fList->AddColumn(new BStringColumn("Author", Em(9), Em(3), Em(25), B_TRUNCATE_END),
+		kAuthorColumn);
 	fList->SetSortColumn(fList->ColumnAt(kNameColumn), false, true);
 	fList->SetSelectionMessage(new BMessage(MSG_SELECTED));
 	fList->SetInvocationMessage(new BMessage(MSG_INVOKE));
@@ -443,7 +475,7 @@ MainWindow::LoadSettings()
 			fSplit->SetItemWeight(i, weight, true);
 	int32 show;
 	if (settings.FindInt32("show", &show) == B_OK && show >= (int32)::Show::Featured
-		&& show <= (int32)::Show::Updates)
+		&& show <= (int32)::Show::PowerApps)
 		fShow = (::Show)show;
 	fCategory = settings.GetString("category", "");
 
@@ -524,6 +556,8 @@ MainWindow::ForgeEntries() const
 		entry.address = app.address;
 		entry.available = app.release.version;
 		entry.size = app.release.size;
+		entry.date = app.release.date;
+		entry.author = app.source.path.substr(0, app.source.path.find('/'));
 		entry.desktop = true;
 		entry.summary = app.source.path + " on " + entry.source;
 		entry.screenshots = ForgeScreenshots(app.address);
@@ -575,6 +609,16 @@ MainWindow::SyncRow(EntryRow* row, const Entry& entry)
 	changed |= SetString(row, kInstalledColumn, entry.installed);
 	changed |= SetString(row, kAvailableColumn, entry.available);
 	changed |= SetString(row, kSourceColumn, entry.source);
+	changed |= SetString(row, kAuthorColumn, entry.author);
+	DateField* date = static_cast<DateField*>(row->GetField(kDateColumn));
+	if (date->fDate != entry.date) {
+		date->fDate = entry.date;
+		BString text;
+		if (entry.date != 0)
+			BDateFormat().Format(text, (time_t)entry.date, B_SHORT_DATE_FORMAT);
+		date->SetString(text.String());
+		changed = true;
+	}
 	BIntegerField* rank = static_cast<BIntegerField*>(row->GetField(kRelevanceColumn));
 	int value = SearchRank(entry, fSearch->Text());
 	if (rank->Value() != value) {
@@ -1160,7 +1204,7 @@ MainWindow::Check(ForgeApp& app)
 		return;
 	app.checking = true;
 	app.error.clear();
-	std::thread(CheckThread, BMessenger(this), app.address, app.source).detach();
+	std::thread(CheckThread, BMessenger(this), app.address, app.source, app.release).detach();
 }
 
 

@@ -32,6 +32,7 @@ struct HdsPackage {
 	bool nativeDesktop = false;		// isNativeDesktop: a native Haiku app
 	int prominence = 1000;			// prominenceOrdering: lower is more prominent
 	long long size = 0;				// payloadLength of that version, bytes
+	long long date = 0;				// that version's createTimestamp, in seconds
 };
 
 struct HdsCategory {
