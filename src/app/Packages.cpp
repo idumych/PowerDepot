@@ -14,6 +14,13 @@
 #include <StringList.h>
 #include <TranslationUtils.h>
 #include <View.h>
+
+#include <math.h>
+#include <string.h>
+#include <sys/stat.h>
+
+// V\OS has no package kit: PackagesVos.cpp reads dpkg's instead
+#ifndef APP_VOS
 #include <package/PackageInfo.h>
 #include <package/PackageInfoSet.h>
 #include <package/PackageRoster.h>
@@ -26,10 +33,6 @@
 #include <package/hpkg/PackageEntry.h>
 #include <package/hpkg/PackageEntryAttribute.h>
 #include <package/hpkg/PackageReader.h>
-
-#include <math.h>
-#include <string.h>
-#include <sys/stat.h>
 
 using namespace BPackageKit;
 
@@ -84,7 +87,8 @@ ReadInstalled(std::vector<PackageRecord>& records, std::map<std::string, Install
 		BPackageInfoSet::Iterator it = packages.GetIterator();
 		while (const BPackageInfo* info = it.Next()) {
 			Installed& entry = installed[info->Name().String()];
-			entry.version = info->Version();
+			entry.name = info->Name().String();
+			entry.version = info->Version().ToString().String();
 			entry.file.SetTo(dir.Path(), info->FileName().String());
 			entry.root = root;
 			records.push_back(Record(*info));
@@ -244,14 +248,6 @@ public:
 };
 
 
-std::mutex&
-PackageReadLock()
-{
-	static std::mutex lock;
-	return lock;
-}
-
-
 PackageApp
 ReadPackageApp(const Installed& package, float size, float smallSize)
 {
@@ -290,6 +286,16 @@ ReadPackageApp(const Installed& package, float size, float smallSize)
 		app.smallIcon = read(smallSize);
 	}
 	return app;
+}
+
+#endif	// APP_VOS
+
+
+std::mutex&
+PackageReadLock()
+{
+	static std::mutex lock;
+	return lock;
 }
 
 

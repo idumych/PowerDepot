@@ -86,6 +86,20 @@ TestAssets()
 	CHECK(SplitPackageFile("my_app-2.0~beta1-3-arm64.hpkg", p, v) && p == "my_app" && v == "2.0~beta1-3");
 	CHECK(!SplitPackageFile("hello.hpkg", p, v));
 	CHECK(!SplitPackageFile("hello-x86_64.hpkg", p, v));
+	CHECK(SplitPackageFile("powerdesk_0.2.0-1_amd64.deb", p, v) && p == "powerdesk" && v == "0.2.0-1");
+	CHECK(SplitPackageFile("vlc_3.0.23~rc1-6_arm64.deb", p, v) && p == "vlc" && v == "3.0.23~rc1-6");
+	CHECK(!SplitPackageFile("hello_amd64.deb", p, v));
+	CHECK(!SplitPackageFile("hello.deb", p, v));
+
+	// on V\OS: the .deb for the Debian arch; an .hpkg never matches it, nor a .deb x86_64
+	std::vector<std::string> release = {"folio-0.1.5-1-x86_64.hpkg", "folio_0.1.5-1_arm64.deb",
+		"folio-dbgsym_0.1.5-1_amd64.deb", "folio_0.1.5-1_amd64.deb"};
+	CHECK(PickAsset(release, "amd64", "folio") == 3);
+	CHECK(PickAsset(release, "arm64", "folio") == 1);
+	CHECK(PickAsset(release, "x86_64", "folio") == 0);
+	CHECK(PickAsset({"data_1.0-1_all.deb", "app_1.0-1_amd64.deb"}, "amd64", "x") == 1);
+	CHECK(PickAsset({"data_1.0-1_all.deb"}, "amd64") == 0);
+	CHECK(PickAsset({"foo-dev_1-1_amd64.deb"}, "amd64") == -1);
 
 	std::vector<std::string> names = {
 		"app-1.0-1-source.tar.gz", "app_devel-1.0-1-x86_64.hpkg", "app-1.0-1-any.hpkg",
@@ -214,6 +228,55 @@ TestRun()
 
 	// Run() with standard input, as pkgman's prompt is answered
 	CHECK(Run({"sh", "-c", "read a; echo got $a"}, out, "n\n") == 0 && out == "got n\n");
+}
+
+
+static void
+TestAptPlan()
+{
+	// captured from apt-get -s on VitruvianOS 0.7.0
+	const char* note = "NOTE: This is only a simulation!\n"
+		"      apt-get needs root privileges for real execution.\n"
+		"Reading package lists...\nBuilding dependency tree...\nReading state information...\n";
+	std::vector<PkgmanChange> c;
+	CHECK(ReadAptPlan(std::string(note) + "The following NEW packages will be installed:\n"
+		"  powerdesk\n0 upgraded, 1 newly installed, 0 to remove and 2 not upgraded.\n"
+		"Inst powerdesk (0.2.0-1 local-deb [amd64])\n"
+		"Conf powerdesk (0.2.0-1 local-deb [amd64])\n", c));
+	CHECK(c.size() == 1 && c[0].kind == PkgmanChange::Install && c[0].package == "powerdesk"
+		&& c[0].version == "0.2.0-1" && c[0].newVersion.empty() && c[0].from == "local file");
+
+	CHECK(ReadAptPlan(std::string(note) + "Remv dh-vos [0.7.0+git250.5902691-1]\n"
+		"Remv vos-buildtools [0.7.0+git250.5902691-1]\n", c));
+	CHECK(c.size() == 2 && c[1].kind == PkgmanChange::Uninstall
+		&& c[1].package == "vos-buildtools" && c[1].version == "0.7.0+git250.5902691-1");
+
+	CHECK(ReadAptPlan(std::string(note) + "Inst folio [0.1.4-1] (0.1.5-1 local-deb [amd64])\n"
+		"Inst libfoo1 (2.0-1 Debian:13.2/stable [amd64])\n", c));
+	CHECK(c.size() == 2 && c[0].kind == PkgmanChange::Upgrade && c[0].version == "0.1.4-1"
+		&& c[0].newVersion == "0.1.5-1" && c[1].kind == PkgmanChange::Install
+		&& c[1].from == "Debian:13.2/stable");
+
+	// nothing to do
+	CHECK(ReadAptPlan(std::string(note) + "Package 'nano' is not installed, so not removed\n", c)
+		&& c.empty());
+
+	const char* bad = "NOTE: This is only a simulation!\nReading package lists...\n"
+		"E: Unsupported file /tmp/nonexistent.deb given on commandline\n";
+	CHECK(!ReadAptPlan(bad, c));
+	CHECK(AptReason(bad) == "Unsupported file /tmp/nonexistent.deb given on commandline");
+	CHECK(!ReadAptPlan("", c));
+	// captured from apt-get -s on VitruvianOS 0.7.0: a .deb built for 0.6
+	CHECK(AptReason(std::string(note) + "Some packages could not be installed.\n"
+		"The following packages have unmet dependencies:\n"
+		" folio : Depends: vos (< 0.7~) but 0.7.0+git250.5902691-1 is to be installed\n"
+		"E: Unable to correct problems, you have held broken packages.\n")
+		== "folio : Depends: vos (< 0.7~) but 0.7.0+git250.5902691-1 is to be installed");
+	CHECK(AptReason("Error executing command as another user: Request dismissed\n")
+		== "Error executing command as another user: Request dismissed");
+	CHECK(AptReason("Error executing command as another user: Not authorized\n\n"
+		"This incident has been reported.\n")
+		== "Error executing command as another user: Not authorized");
 }
 
 
@@ -860,6 +923,32 @@ TestAuthor()
 
 
 static void
+TestDpkg()
+{
+	// captured from dpkg-query on VitruvianOS 0.7.0, plus a package being removed
+	std::vector<PackageRecord> r = ReadDpkgPackages(
+		"installed\tvos\t0.7.0+git250.5902691-1\tThe Vitruvian Project\t\tVOS built using CMake\n"
+		"installed\tfolio\t0.1.5-1\tidumych <19998719+idumych@users.noreply.github.com>"
+		"\thttps://github.com/idumych/folio\tNotebooks\n"
+		"config-files\told\t1.0-1\tx\t\ty\n"
+		"installed\tshort\t1.0\n");
+	CHECK(r.size() == 3 && r[0].name == "vos" && r[0].urls.empty()
+		&& r[0].copyrights == std::vector<std::string>({"The Vitruvian Project"}));
+	CHECK(r[1].name == "folio" && r[1].version == "0.1.5-1" && r[1].summary == "Notebooks"
+		&& r[1].copyrights[0] == "idumych" && r[1].urls[0] == "https://github.com/idumych/folio");
+	CHECK(r[2].name == "short" && r[2].summary.empty() && r[2].copyrights.empty());
+
+	std::string app, link;
+	FindDpkgApp("/.\n/system\n/system/apps\n/system/apps/Folio\n/system/data/deskbar/menu\n"
+		"/system/data/deskbar/menu/Applications\n/system/data/deskbar/menu/Applications/Folio\n"
+		"/usr/bin/folio\n", app, link);
+	CHECK(app == "/system/apps/Folio" && link == "/system/data/deskbar/menu/Applications/Folio");
+	FindDpkgApp("/usr/lib/libx.so\n/system/apps/Thing/data\n", app, link);
+	CHECK(app.empty() && link.empty());
+}
+
+
+static void
 TestMatches()
 {
 	Entry e;
@@ -1197,6 +1286,7 @@ main()
 	TestRelease();
 	TestRun();
 	TestPkgmanPlan();
+	TestAptPlan();
 	TestSearch();
 	TestDefaults();
 	TestArchive();
@@ -1206,6 +1296,7 @@ main()
 	TestCatalog();
 	TestForgeSameName();
 	TestAuthor();
+	TestDpkg();
 	TestMatches();
 	TestSpritz();
 	TestSpritzLatest();

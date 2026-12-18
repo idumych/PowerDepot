@@ -155,10 +155,12 @@ SafeFileName(const std::string& name)
 bool
 SplitPackageFile(const std::string& file, std::string& package, std::string& version)
 {
-	if (!EndsWith(file, ".hpkg"))
+	// Debian's names and versions have no '_', Haiku's no '-'
+	char separator = EndsWith(file, ".deb") ? '_' : '-';
+	if (!EndsWith(file, ".hpkg") && separator != '_')
 		return false;
-	size_t first = file.find('-');
-	size_t last = file.rfind('-');
+	size_t first = file.find(separator);
+	size_t last = file.rfind(separator);
 	if (first == std::string::npos || first == 0 || last <= first + 1)
 		return false;
 	package = file.substr(0, first);
@@ -190,13 +192,14 @@ PickAsset(const std::vector<std::string>& names, const std::string& arch,
 		if (!SafeFileName(n) || !SplitPackageFile(n, package, version))
 			continue;
 		if (EndsWith(package, "_devel") || EndsWith(package, "_debuginfo")
-			|| EndsWith(package, "_source"))
+			|| EndsWith(package, "_source") || EndsWith(package, "-dev")
+			|| EndsWith(package, "-dbg") || EndsWith(package, "-dbgsym"))
 			continue;
 		const bool named = !wanted.empty() && Simple(package) == wanted;
-		if (EndsWith(n, "-" + arch + ".hpkg")) {
+		if (EndsWith(n, "-" + arch + ".hpkg") || EndsWith(n, "_" + arch + ".deb")) {
 			if (forArch < 0) forArch = i;
 			if (named && namedForArch < 0) namedForArch = i;
-		} else if (EndsWith(n, "-any.hpkg")) {
+		} else if (EndsWith(n, "-any.hpkg") || EndsWith(n, "_all.deb")) {
 			if (any < 0) any = i;
 			if (named && namedAny < 0) namedAny = i;
 		}

@@ -7,7 +7,6 @@
 #pragma once
 
 #include <Path.h>
-#include <package/PackageVersion.h>
 
 #include <map>
 #include <mutex>
@@ -19,9 +18,9 @@
 class BBitmap;
 
 struct Installed {
-	BPackageKit::BPackageVersion version;
-	BPath file;		// the .hpkg
-	BPath root;		// where its contents are mounted
+	std::string name, version;	// version as BPackageVersion::ToString() (or dpkg) writes it
+	BPath file;		// the .hpkg (Haiku)
+	BPath root;		// where its contents are mounted (Haiku)
 };
 
 // Installed package name -> version and file, for the system and home.

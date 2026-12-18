@@ -84,6 +84,17 @@ std::vector<Entry> MergeCatalog(const std::vector<PackageRecord>& repository,
 // counts for the entry it belongs to: the repository's when the installed package shares
 // a URL with it and isn't the forge project, else the forge app's. The caller fills each
 // forge app's installed version by package name.
+// V\OS: the installed packages from dpkg-query -W -f with the fields
+// ${db:Status-Status} ${Package} ${Version} ${Maintainer} ${Homepage} ${binary:Summary},
+// tab-separated, a line each. Only packages whose status is "installed"; the
+// maintainer (without the e-mail address) stands in for the copyright.
+std::vector<PackageRecord> ReadDpkgPackages(const std::string& output);
+
+// V\OS: from a package's file list (/var/lib/dpkg/info/NAME.list), its app (the first
+// path right inside /system/apps) and its Deskbar menu link (under
+// /system/data/deskbar/menu/), each "" when it has none.
+void FindDpkgApp(const std::string& list, std::string& app, std::string& link);
+
 // Who a copyright line names: "Copyright (C) 2015-2021, Markus Himmel" -> "Markus Himmel".
 // "" when it's only years.
 std::string CopyrightHolder(const std::string& copyright);

@@ -18,8 +18,13 @@ public:
 	void AboutRequested() override
 	{
 		BAboutWindow* about = new BAboutWindow("Power Depot", kSignature);
+#ifdef APP_VOS
+		about->AddDescription("Finds, installs and updates apps from forge releases "
+			"(GitHub, GitLab, Codeberg).");
+#else
 		about->AddDescription("Finds, installs and updates apps from the system's "
 			"repositories, HaikuDepotServer and forge releases (GitHub, GitLab, Codeberg).");
+#endif
 		about->AddCopyright(2026, "the Power Depot authors");
 		about->Show();
 	}

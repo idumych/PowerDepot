@@ -62,10 +62,9 @@ struct ReleaseCard {
 		auto found = packages.find(Name());
 		if (found == packages.end())
 			return;
-		installed = found->second.version.ToString().String();
+		installed = found->second.version;
 		if (!release.version.empty())
-			order = found->second.version.Compare(
-				BPackageKit::BPackageVersion(release.version.c_str()));
+			order = CompareVersions(installed, release.version);
 		float size = roundf(42 * Unit());
 		icon = ReadPackageApp(found->second, size, size).icon;
 	}

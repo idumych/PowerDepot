@@ -43,7 +43,6 @@
 #include "SpritzLatestWork.h"
 #include "Work.h"
 
-using namespace BPackageKit;
 
 enum {
 	MSG_READ_APPS = 'rdap',		// read the apps App() asked for, in a worker
@@ -72,7 +71,7 @@ public:
 		const char* y = static_cast<BStringField*>(b)->String();
 		if (*x == '\0' || *y == '\0')
 			return (*x != '\0') - (*y != '\0');
-		return BPackageVersion(x).Compare(BPackageVersion(y));
+		return CompareVersions(x, y);
 	}
 };
 
@@ -391,7 +390,11 @@ MainWindow::MainWindow()
 		Check(app);
 	}
 	std::thread(PackagesThread, BMessenger(this), false, true).detach();
+#ifdef APP_VOS
+	fHdsLoading = false;	// neither HaikuDepotServer nor Spritz Depot: Haiku's packages
+#else
 	std::thread(SpritzThread, BMessenger(this)).detach();
+#endif
 }
 
 
@@ -565,7 +568,7 @@ MainWindow::ForgeEntries() const
 		// only when the package by this name is this project
 		auto installed = fInstalled.find(entry.name);
 		if (installed != fInstalled.end())
-			entry.installed = installed->second.version.ToString().String();
+			entry.installed = installed->second.version;
 		entries.push_back(entry);
 	}
 	return entries;
@@ -1065,7 +1068,7 @@ MainWindow::App(const Entry& entry)
 	auto installed = fInstalled.find(entry.name);
 	if (installed == fInstalled.end())
 		return nullptr;
-	std::string version = installed->second.version.ToString().String();
+	std::string version = installed->second.version;
 	AppInfo& info = fApps[entry.name];
 	if (info.version == version)
 		return &info;
@@ -1392,7 +1395,13 @@ MainWindow::OpenPage(const Entry& entry)
 			return;
 		}
 	}
+#ifdef APP_VOS
+	// an installed package: its homepage, if it names one
+	if (!entry.urls.empty())
+		OpenUrl(entry.urls[0]);
+#else
 	OpenUrl("https://depot.haiku-os.org/#!/pkg/" + entry.name);
+#endif
 }
 
 
@@ -1549,7 +1558,9 @@ MainWindow::MessageReceived(BMessage* message)
 			for (ForgeApp& app : fForge)
 				Check(app);
 			std::thread(PackagesThread, BMessenger(this), true, true).detach();
+#ifndef APP_VOS
 			std::thread(SpritzThread, BMessenger(this)).detach();
+#endif
 			Merge();
 			break;
 

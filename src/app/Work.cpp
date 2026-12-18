@@ -279,14 +279,20 @@ SyncHds(BMessenger target, const std::vector<Repository>& repositories)
 void
 PackagesThread(BMessenger target, bool refresh, bool hds)
 {
+#ifdef APP_VOS
+	// no repositories to refresh, and HaikuDepotServer knows Haiku's packages only
+	hds = false;
+#endif
 	if (refresh) {
 		BMessage refreshed(MSG_REFRESHED);
 		std::string output;
+#ifndef APP_VOS
 		{
 			std::lock_guard<std::mutex> lock(sPkgmanLock);
 			if (Run({"pkgman", "refresh"}, output) != 0)
 				refreshed.AddString("error", PkgmanReason(output).c_str());
 		}
+#endif
 		target.SendMessage(&refreshed);
 	}
 
@@ -337,7 +343,7 @@ PackageAppsThread(BMessenger target, std::vector<std::pair<std::string, Installe
 		PackageApp* app = new PackageApp(ReadPackageApp(package.second, size, smallSize));
 		BMessage message(MSG_PACKAGE_APP);
 		message.AddString("name", package.first.c_str());
-		message.AddString("version", package.second.version.ToString());
+		message.AddString("version", package.second.version.c_str());
 		message.AddPointer("app", app);
 		// with a timeout: the window waits for this thread when it quits
 		if (sStopReading || target.SendMessage(&message, (BHandler*)nullptr, 2000000) != B_OK) {
@@ -486,6 +492,31 @@ SearchThread(BMessenger target, int32 generation, SearchRequest request)
 
 // ── pkgman ──
 
+#ifdef APP_VOS
+// V\OS: pkgman's arguments ("install FILE", "uninstall NAME…", with or without -y) as
+// apt's. simulate: apt-get -s, which plans without root; else through pkexec, whose
+// password window is V\OS's own: apt-get for a downloaded .deb, V\OS's package helper
+// to remove (it takes package names only).
+static std::vector<std::string>
+AptCommand(std::vector<std::string> argv, bool simulate)
+{
+	argv.erase(std::remove(argv.begin(), argv.end(), "-y"), argv.end());
+	if (argv.empty())
+		return argv;
+	bool remove = argv[0] == "uninstall";
+	argv.erase(argv.begin());
+	std::vector<std::string> command;
+	if (simulate)
+		command = { "env", "LC_ALL=C", "apt-get", "-s", remove ? "remove" : "install", "--" };
+	else if (remove)
+		command = { "pkexec", "/usr/libexec/vos-apt-helper", "remove" };
+	else
+		command = { "pkexec", "/usr/bin/apt-get", "install", "-y", "--" };
+	command.insert(command.end(), argv.begin(), argv.end());
+	return command;
+}
+#endif
+
 // Adds what pkgman would do for run's "argv" to run (see PlanThread). Holds the
 // pkgman lock.
 static void
@@ -497,6 +528,17 @@ AddPlan(BMessage& run)
 		argv.push_back(arg);
 	std::string output;
 	std::vector<PkgmanChange> changes;
+#ifdef APP_VOS
+	argv.erase(argv.begin());
+	{
+		std::lock_guard<std::mutex> lock(sPkgmanLock);
+		Run(AptCommand(argv, true), output);
+	}
+	if (!ReadAptPlan(output, changes)) {
+		run.AddString("error", AptReason(output).c_str());
+		return;
+	}
+#else
 	{
 		std::lock_guard<std::mutex> lock(sPkgmanLock);
 		// without -y, answering its question with no: the plan, and nothing done
@@ -506,6 +548,7 @@ AddPlan(BMessage& run)
 		run.AddString("error", PkgmanReason(output).c_str());
 		return;
 	}
+#endif
 	for (const PkgmanChange& change : changes) {
 		run.AddInt32("kind", change.kind);
 		run.AddString("package", change.package.c_str());
@@ -586,9 +629,14 @@ PkgmanThread(BMessenger target, std::vector<std::string> argv, std::vector<std::
 		reply.AddString("key", key.c_str());
 	{
 		std::lock_guard<std::mutex> lock(sPkgmanLock);
+#ifdef APP_VOS
+		if (Run(AptCommand(argv, false), output) != 0)
+			reply.AddString("error", AptReason(output).c_str());
+#else
 		argv.insert(argv.begin(), "pkgman");
 		if (Run(argv, output) != 0)
 			reply.AddString("error", PkgmanReason(output).c_str());
+#endif
 	}
 	if (!removeFile.empty())
 		unlink(removeFile.c_str());

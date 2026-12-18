@@ -5,7 +5,13 @@
 #include <string>
 #include <vector>
 
-#if defined(__x86_64__)
+// The architecture in a release package's name: Haiku's in an .hpkg's, Debian's in
+// a .deb's on V\OS
+#if defined(APP_VOS) && defined(__x86_64__)
+#	define POWERUP_ARCH "amd64"
+#elif defined(APP_VOS) && defined(__aarch64__)
+#	define POWERUP_ARCH "arm64"
+#elif defined(__x86_64__)
 #	define POWERUP_ARCH "x86_64"
 #elif defined(__aarch64__)
 #	define POWERUP_ARCH "arm64"
@@ -55,10 +61,12 @@ bool ReadRelease(Source::Kind kind, const std::string& json, const std::string& 
 	Release& out, std::string& error, const std::string& project = "",
 	bool allowHttp = false);
 
-// Index of the .hpkg to install for arch among a release's file names, or -1.
-// Prefers NAME-…-ARCH.hpkg over NAME-…-any.hpkg, and a package named like project
+// Index of the package to install for arch among a release's file names, or -1.
+// Prefers NAME-…-ARCH.hpkg over NAME-…-any.hpkg (or, for a Debian arch such as
+// amd64, NAME_…_ARCH.deb over NAME_…_all.deb), and a package named like project
 // (case, '-' and '_' aside: "power-theme" is powertheme) over the others. Skips
-// _devel, _debuginfo and _source packages and names that aren't safe as a file name.
+// _devel, _debuginfo and _source packages (-dev, -dbg and -dbgsym .debs) and names
+// that aren't safe as a file name.
 int PickAsset(const std::vector<std::string>& names, const std::string& arch,
 	const std::string& project = "");
 
@@ -66,8 +74,8 @@ int PickAsset(const std::vector<std::string>& names, const std::string& arch,
 // and to pass to pkgman, since asset names come from the network.
 bool SafeFileName(const std::string& name);
 
-// "hello-1.0.1-1-x86_64.hpkg" -> package "hello", version "1.0.1-1". False when
-// the name doesn't follow that pattern.
+// "hello-1.0.1-1-x86_64.hpkg" or "hello_1.0.1-1_amd64.deb" -> package "hello",
+// version "1.0.1-1". False when the name doesn't follow either pattern.
 bool SplitPackageFile(const std::string& file, std::string& package, std::string& version);
 
 // The package name a project's release is expected to have before one was seen: the

@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
+#include <sstream>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -246,4 +247,74 @@ ReadPkgmanPlan(const std::string& output, std::vector<PkgmanChange>& changes)
 		changes.push_back(change);
 	}
 	return found;
+}
+
+
+bool
+ReadAptPlan(const std::string& output, std::vector<PkgmanChange>& changes)
+{
+	changes.clear();
+	std::istringstream lines(output);
+	std::string line;
+	bool read = false;
+	while (std::getline(lines, line)) {
+		if (line.compare(0, 3, "E: ") == 0)
+			return false;
+		// apt reads its lists before planning; a plan without them is no plan
+		if (line.compare(0, 22, "Reading package lists.") == 0)
+			read = true;
+		bool install = line.compare(0, 5, "Inst ") == 0;
+		if (!install && line.compare(0, 5, "Remv ") != 0)
+			continue;
+		std::istringstream words(line.substr(5));
+		PkgmanChange change;
+		std::string word;
+		words >> change.package;
+		while (words >> word) {
+			if (word.size() > 2 && word.front() == '[' && word.back() == ']'
+					&& change.version.empty() && change.newVersion.empty())
+				change.version = word.substr(1, word.size() - 2);
+			else if (word.size() > 1 && word.front() == '(' && change.newVersion.empty()) {
+				change.newVersion = word.substr(1);
+				// the rest says where from: "local-deb", "Vitruvian:stable-nightly"
+				if (words >> word)
+					change.from = word == "local-deb" ? "local file" : word;
+			}
+		}
+		if (change.package.empty())
+			continue;
+		if (!install)
+			change.kind = PkgmanChange::Uninstall;
+		else if (change.version.empty()) {
+			change.kind = PkgmanChange::Install;
+			change.version = change.newVersion;
+			change.newVersion.clear();
+		} else
+			change.kind = PkgmanChange::Upgrade;
+		change.location = "system";
+		changes.push_back(change);
+	}
+	return read;
+}
+
+
+std::string
+AptReason(const std::string& output)
+{
+	std::istringstream lines(output);
+	std::string line, last, unmet;
+	while (std::getline(lines, line)) {
+		// " folio : Depends: vos (< 0.7~) but 0.7.0-1 is to be installed" says more
+		// than the "E: Unable to correct problems" after it
+		if (unmet.empty() && line.compare(0, 1, " ") == 0 && line.find(" : ") != std::string::npos)
+			unmet = line.substr(line.find_first_not_of(' '));
+		if (line.compare(0, 3, "E: ") == 0)
+			return unmet.empty() ? line.substr(3) : unmet;
+		// pkexec: "This incident has been reported." follows when the password was refused
+		if (line.compare(0, 41, "Error executing command as another user: ") == 0)
+			return line;
+		if (line.find_first_not_of(" \t\r") != std::string::npos)
+			last = line;
+	}
+	return last;
 }

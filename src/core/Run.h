@@ -35,3 +35,14 @@ struct PkgmanChange {
 // answered "n"). True with changes filled ("Nothing to do.": none); false when
 // the output has no plan (pkgman failed: see PkgmanReason()).
 bool ReadPkgmanPlan(const std::string& output, std::vector<PkgmanChange>& changes);
+
+// Reads the plan "apt-get -s" prints on V\OS ("Inst name (1.0-1 …)", "Inst name
+// [0.9-1] (1.0-1 …)" for an upgrade, "Remv name [1.0-1]") into the same changes
+// pkgman's give. True with changes filled (none: nothing to do); false when apt
+// printed an error ("E: …": see AptReason()) or no plan at all.
+bool ReadAptPlan(const std::string& output, std::vector<PkgmanChange>& changes);
+
+// Why apt-get (or pkexec in front of it) failed: the unmet dependency it names
+// ("folio : Depends: …"), else its first "E: " line without the "E: " (or pkexec's "Error executing
+// command as another user: …"), else its last line.
+std::string AptReason(const std::string& output);

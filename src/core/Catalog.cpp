@@ -296,6 +296,58 @@ MergeForgeApps(std::vector<Entry>& catalog, const std::vector<Entry>& forgeApps)
 }
 
 
+std::vector<PackageRecord>
+ReadDpkgPackages(const std::string& output)
+{
+	std::vector<PackageRecord> records;
+	std::istringstream lines(output);
+	std::string line;
+	while (std::getline(lines, line)) {
+		std::vector<std::string> fields;
+		std::istringstream parts(line);
+		std::string field;
+		while (std::getline(parts, field, '\t'))
+			fields.push_back(field);
+		if (fields.size() < 3 || fields[0] != "installed" || fields[1].empty())
+			continue;
+		fields.resize(6);
+		PackageRecord r;
+		r.name = fields[1];
+		r.version = fields[2];
+		std::string maintainer = fields[3].substr(0, fields[3].find('<'));
+		while (!maintainer.empty() && maintainer.back() == ' ')
+			maintainer.pop_back();
+		if (!maintainer.empty())
+			r.copyrights.push_back(maintainer);
+		if (!fields[4].empty())
+			r.urls.push_back(fields[4]);
+		r.summary = fields[5];
+		records.push_back(r);
+	}
+	return records;
+}
+
+
+void
+FindDpkgApp(const std::string& list, std::string& app, std::string& link)
+{
+	app.clear();
+	link.clear();
+	static const std::string kApps = "/system/apps/", kMenu = "/system/data/deskbar/menu/";
+	std::istringstream lines(list);
+	std::string line;
+	while (std::getline(lines, line)) {
+		if (app.empty() && line.compare(0, kApps.size(), kApps) == 0
+				&& line.size() > kApps.size() && line.find('/', kApps.size()) == std::string::npos)
+			app = line;
+		else if (link.empty() && line.compare(0, kMenu.size(), kMenu) == 0
+				&& line.find('/', kMenu.size()) != std::string::npos
+				&& line.back() != '/')
+			link = line;
+	}
+}
+
+
 std::string
 CopyrightHolder(const std::string& copyright)
 {

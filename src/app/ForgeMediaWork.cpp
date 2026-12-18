@@ -6,12 +6,15 @@
 #include <File.h>
 #include <Message.h>
 #include <Resources.h>
+// V\OS: releases ship .debs, read with dpkg-deb (ReadPackageIcon)
+#ifndef APP_VOS
 #include <package/hpkg/DataReader.h>
 #include <package/hpkg/NoErrorOutput.h>
 #include <package/hpkg/PackageContentHandler.h>
 #include <package/hpkg/PackageEntry.h>
 #include <package/hpkg/PackageEntryAttribute.h>
 #include <package/hpkg/PackageReader.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -34,7 +37,9 @@
 #include "Packages.h"
 #include "Run.h"
 
+#ifndef APP_VOS
 using namespace BPackageKit;
+#endif
 
 static const long long kMaxPackageSize = 32 * 1024 * 1024;
 static const size_t kMaxIconSize = 256 * 1024;
@@ -214,6 +219,30 @@ ForgeScreenshots(const std::string& address)
 // ── The icon ──
 
 static bool
+IsHvif(const std::string& data)
+{
+	return data.size() > 4 && data.compare(0, 4, "ncif") == 0;
+}
+
+
+// The app icon in an app file's resources, "" when it has none.
+static std::string
+ResourceIcon(BFile& file)
+{
+	BResources resources;
+	size_t size = 0;
+	const void* data = nullptr;
+	if (resources.SetTo(&file) == B_OK)
+		data = resources.LoadResource('VICN', "BEOS:ICON", &size);
+	std::string icon;
+	if (data != nullptr && size <= kMaxIconSize)
+		icon.assign((const char*)data, size);
+	return IsHvif(icon) ? icon : "";
+}
+
+#ifndef APP_VOS
+
+static bool
 ReadData(BHPKG::BPackageReader& reader, BHPKG::BPackageData& data, size_t max,
 	std::string& out)
 {
@@ -230,13 +259,6 @@ ReadData(BHPKG::BPackageReader& reader, BHPKG::BPackageData& data, size_t max,
 		return false;
 	}
 	return true;
-}
-
-
-static bool
-IsHvif(const std::string& data)
-{
-	return data.size() > 4 && data.compare(0, 4, "ncif") == 0;
 }
 
 
@@ -321,19 +343,42 @@ ReadPackageIcon(const std::string& path, const std::string& dir)
 		BFile file(temp.c_str(), B_READ_WRITE | B_CREATE_FILE | B_ERASE_FILE);
 		if (file.InitCheck() == B_OK
 			&& reader.HeapReader()->ReadDataToOutput(scanner.fAppData.Offset(),
-				scanner.fAppData.Size(), &file) == B_OK) {
-			BResources resources;
-			size_t size = 0;
-			const void* data = nullptr;
-			if (resources.SetTo(&file) == B_OK)
-				data = resources.LoadResource('VICN', "BEOS:ICON", &size);
-			if (data != nullptr && size <= kMaxIconSize)
-				icon.assign((const char*)data, size);
-		}
+				scanner.fAppData.Size(), &file) == B_OK)
+			icon = ResourceIcon(file);
 	}
 	unlink(temp.c_str());
-	return IsHvif(icon) ? icon : "";
+	return icon;
 }
+
+#else
+
+// The HVIF icon of the app in the .deb at path: the resources of its first file right
+// in system/apps (dpkg keeps no attributes), "" when it has none.
+static std::string
+ReadPackageIcon(const std::string& path, const std::string& dir)
+{
+	std::string temp = dir + "/deb.tmp", output, icon;
+	Run({ "rm", "-rf", temp }, output);
+	if (Run({ "dpkg-deb", "-x", path, temp }, output) == 0) {
+		std::string apps = temp + "/system/apps";
+		if (DIR* list = opendir(apps.c_str())) {
+			while (dirent* entry = readdir(list)) {
+				std::string file = apps + "/" + entry->d_name;
+				struct stat st;
+				if (lstat(file.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+					continue;
+				BFile app(file.c_str(), B_READ_ONLY);
+				icon = ResourceIcon(app);
+				break;
+			}
+			closedir(list);
+		}
+	}
+	Run({ "rm", "-rf", temp }, output);
+	return icon;
+}
+
+#endif	// APP_VOS
 
 
 static void
@@ -363,7 +408,7 @@ InstalledAtLeast(const Release& release)
 	// that version or a newer one (built locally, say): its own icon shows
 	auto installed = sInstalled.find(release.package);
 	return installed != sInstalled.end() && CompareVersions(
-		installed->second.version.ToString().String(), release.version) >= 0;
+		installed->second.version, release.version) >= 0;
 }
 
 
@@ -418,6 +463,7 @@ UpdateIcon(BMessenger& target, const std::string& address, const Release& releas
 		if (WriteFile(iconFile, hvif)) {
 			DeleteOthers(dir, name + "@", ".hvif", iconName);
 			DeleteOthers(dir, release.package + "-", ".hpkg", release.assetName);
+			DeleteOthers(dir, release.package + "_", ".deb", release.assetName);
 		}
 		SendIcon(target, address, hvif);
 	}

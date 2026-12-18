@@ -1,6 +1,7 @@
 # Power Depot: finds, installs and updates apps from the system's repositories,
-# HaikuDepotServer and forge releases. Haiku/Renku only.
-#   make        -> ./PowerDepot (on Haiku or Renku; HAIKU_CROSS=1 cross-builds arm64)
+# HaikuDepotServer and forge releases on Haiku/Renku, and from forge releases on V\OS.
+#   make        -> ./PowerDepot (on Haiku or Renku; HAIKU_CROSS=1 cross-builds arm64;
+#                  on V\OS, or with tools/vos-sdk's env.sh: pkg-config vos)
 #   make test   -> host-side unit tests (any OS)
 
 NAME     := PowerDepot
@@ -22,14 +23,29 @@ SRCS     := $(CORE) src/app/App.cpp src/app/Common.cpp src/app/DetailView.cpp \
 SRCS     += src/app/ForgeMediaWork.cpp
 LIBS     := -lbe -lpackage -lcolumnlistview -ltranslation -lz
 
+RESOURCES = rc -o obj/$(NAME).rsrc $(RDEF) && xres -o $@ obj/$(NAME).rsrc
+
 ifneq ($(HAIKU_CROSS),)
   # . <work>/env.sh from tools/haiku-arm64/make-sysroot.sh first
   override CXXFLAGS += $(HAIKU_CROSS_CFLAGS)
   PRIVATE := $(HAIKU_ARM64_SYSROOT)/develop/headers/private
   override LDFLAGS  += $(HAIKU_CROSS_LDFLAGS)
+else ifeq ($(shell uname -s),Haiku)
+else ifeq ($(shell pkg-config --exists vos 2>/dev/null && echo yes),yes)
+  # VitruvianOS: dpkg and apt in place of the package kit (PackagesVos.cpp)
+  VOS_PRIVATE ?= /system/develop/headers/private
+  PRIVATE  := $(VOS_PRIVATE)
+  override CXXFLAGS += $(shell pkg-config --cflags vos) -fPIC -DAPP_VOS -I$(VOS_PRIVATE)/..
+  SRCS     += src/app/PackagesVos.cpp
+  LIBS     := $(shell pkg-config --libs vos) -lcolumnlistview -ltranslation -lz
+  # V\OS keeps the signature both as resources and as attributes; the buildtools
+  # need absolute paths
+  RESOURCES = rc -o $(CURDIR)/obj/$(NAME).rsrc $(CURDIR)/$(RDEF) \
+              && xres -o $(CURDIR)/$@ $(CURDIR)/obj/$(NAME).rsrc \
+              && resattr -O -o $(CURDIR)/$@ $(CURDIR)/obj/$(NAME).rsrc
 endif
 override CXXFLAGS += -I$(PRIVATE)/interface
-INSTALL_DIR := $(shell finddir B_USER_NONPACKAGED_DIRECTORY 2>/dev/null)/apps
+INSTALL_DIR := $(or $(shell finddir B_USER_NONPACKAGED_DIRECTORY 2>/dev/null),$(HOME)/config/non-packaged)/apps
 
 OBJS := $(patsubst %.cpp,obj/%.o,$(SRCS))
 
@@ -43,8 +59,7 @@ obj/%.o: %.cpp
 
 $(NAME): $(OBJS) $(RDEF)
 	$(CXX) $(LDFLAGS) $(OBJS) -o $@ $(LIBS)
-	rc -o obj/$(NAME).rsrc $(RDEF)
-	xres -o $@ obj/$(NAME).rsrc
+	$(RESOURCES)
 	@if command -v mimeset >/dev/null 2>&1; then mimeset -f $@; fi
 
 test:

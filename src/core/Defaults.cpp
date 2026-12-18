@@ -9,6 +9,23 @@
 const std::vector<std::string>&
 DefaultApps()
 {
+#ifdef APP_VOS
+	// the ones whose releases have .debs for V\OS
+	static const std::vector<std::string> apps = {
+		"https://github.com/idumych/PowerDepot",
+		"https://github.com/idumych/PowerDesk",
+		"https://github.com/idumych/PowerPaint",
+		"https://github.com/idumych/powerplay",
+		"https://github.com/idumych/powertorrent",
+		"https://github.com/idumych/powertube",
+		"https://github.com/idumych/PowerSnip",
+		"https://github.com/idumych/vlc-reborn",
+		"https://github.com/idumych/gobe-productive",
+		"https://github.com/idumych/folio",
+		"https://github.com/idumych/sheath",
+		"https://github.com/idumych/awase",
+	};
+#else
 	static const std::vector<std::string> apps = {
 		"https://github.com/idumych/PowerDepot",
 		"https://github.com/idumych/Powergram",
@@ -35,6 +52,7 @@ DefaultApps()
 		"https://github.com/idumych/testomatic",
 		"https://github.com/idumych/awase",
 	};
+#endif
 	return apps;
 }
 
