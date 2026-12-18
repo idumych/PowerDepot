@@ -2,7 +2,7 @@
 """fake-forge.py: a tiny stand-in for Forgejo/Gitea's releases API, for PowerUp's tests.
 
 Serves one project (default test/hello) whose "latest release" is the highest version
-among the NAME-VERSION-REV-ARCH.hpkg files in --packages (rescanned on every request,
+among the NAME-VERSION-REV-ARCH.hpkg (or NAME_VERSION-REV_ARCH.deb) files in --packages (rescanned on every request,
 so dropping in a newer file publishes a new release), or the version given with --version.
 
   GET /api/v1/repos/OWNER/REPO/releases/latest      release JSON (Forgejo's shape)
@@ -26,7 +26,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PKG = re.compile(r"^(.+)-([^-]+)-(\d+)-([A-Za-z0-9_]+)\.hpkg$")
+PKGS = (re.compile(r"^(.+)-([^-]+)-(\d+)-([A-Za-z0-9_]+)\.hpkg$"),
+        re.compile(r"^([^_]+)_([^_-]+)-(\d+)_([A-Za-z0-9]+)\.deb$"))
+
+
+def package(name):
+    """The match of a package file name (.hpkg or .deb), or None: group 2 is the version."""
+    return next((m for m in (p.match(name) for p in PKGS) if m), None)
 
 
 def vkey(v):
@@ -38,7 +44,7 @@ def release(args):
     """Return (version, [file names]) for the current release, or None."""
     found = {}
     for f in sorted(os.listdir(args.packages)):
-        m = PKG.match(f)
+        m = package(f)
         if m:
             found.setdefault(m.group(2), []).append(f)
     if not found:
@@ -110,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.dumps(body, indent=1).encode(), head=head)
 
         m = re.fullmatch(re.escape(repo) + r"/releases/download/([^/]+)/([^/]+)", path)
-        if m and rel and m.group(2) in os.listdir(a.packages) and PKG.match(m.group(2)):
+        if m and rel and m.group(2) in os.listdir(a.packages) and package(m.group(2)):
             with open(os.path.join(a.packages, m.group(2)), "rb") as fh:
                 return self.send(200, fh.read(), "application/octet-stream", head)
 

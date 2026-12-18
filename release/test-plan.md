@@ -56,3 +56,51 @@ The same plan. Checks that need HTTPS (catalog, install-repo, uninstall) may be
 `CHECK <name> N/A <why>` when the guest's clock or network makes HTTPS impossible.
 forge-update uses the plain-HTTP fake forge with `hello-*-arm64.hpkg` packages (build them
 with `tests/fixture/make-hello.sh`, architecture changed to arm64).
+
+## Renku OS x86_64
+
+The x86_64 `.hpkg` installs on Renku too: the same plan on a Renku OS x86_64 nightly, with
+Renku's own repositories in place of HaikuPorts (catalog: Renku's packages; install-repo and
+uninstall: a small Renku package such as `2048` or `ed`).
+
+## VitruvianOS (`.deb`, amd64 and arm64)
+
+On V\OS Power Depot lists and installs apps from forge releases only (no repositories, no
+HaikuDepotServer). The same four checks, done with what V\OS has: `install-repo` installs a
+real forge app (PowerPaint, from GitHub) the way Haiku installs 2048 from HaikuPorts. Start
+Power Depot from the desktop's Terminal: started over SSH it has no session, and pkexec then
+finds no password window. The test account's throwaway password answers V\OS's password
+window. Evidence files are the same names, from `dpkg-query -W` in place of pkgman.
+
+Fixtures: the fake forge with `.deb`s (`tests/fixture/make-hello-deb.sh ARCH`):
+
+    mkdir -p /tmp/pd-forge && cp tests/fixture/hello_1.0.0-1_<arch>.deb /tmp/pd-forge/
+    python3 tools/fake-forge.py --port 8765 --packages /tmp/pd-forge > dist/V/evidence/vos-fixture.log 2>&1 &
+
+Fresh state: `sudo apt-get remove -y hello powerpaint` (if installed); delete
+`~/config/settings/PowerDepot` and `~/config/cache/PowerDepot`.
+
+### catalog
+Steps: start Power Depot; wait until the forge apps have their versions (at most 2 min).
+PASS when: OCR of the window (`vos-screen.txt`) shows "N packages · M apps" and the default
+apps (e.g. "PowerPaint") with their versions.
+
+### install-repo
+Steps: select PowerPaint; click Install; answer the password window; wait until its Status
+reads "Installed".
+PASS when: `dpkg-query -W powerpaint`, saved to `vos-pkgman.txt`, shows a version, and the
+row shows "Installed".
+
+### uninstall
+Steps: with PowerPaint selected, click Uninstall; the confirmation lists "powerpaint" and
+nothing else; click Uninstall in it; answer V\OS's package-manager password window.
+PASS when: `dpkg-query -W powerpaint` saved to `vos-uninstalled.txt` says
+"no packages found matching powerpaint".
+
+### forge-update
+Steps: File ▸ Add app from a forge…; type `http://<host LAN IP>:8765/test/hello`; add and
+install it; answer the password window; check `hello` 1.0.0 is installed
+(`dpkg-query -W hello`). Copy `hello_1.0.1-1_<arch>.deb` into the fixture folder, press
+Ctrl+R (Check for updates), select hello and click Update; answer the password window.
+PASS when: `dpkg-query -W hello`, saved to `vos-forge.txt`, shows `1.0.1-1`, and the
+fixture log has a `GET` for `hello_1.0.1-1_*.deb`.

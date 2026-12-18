@@ -1,0 +1,7 @@
+powerdepot (0.3.0-1) unstable; urgency=medium
+
+  * First release for VitruvianOS: apps from forge releases (GitHub, GitLab,
+    Codeberg), installed and removed through apt, with V\OS's own password
+    prompt.
+
+ -- idumych <19998719+idumych@users.noreply.github.com>  Fri, 18 Dec 2026 22:49:58 +0000

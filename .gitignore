@@ -8,3 +8,4 @@ dist/
 .haiku-arm64/
 __pycache__/
 !tests/fixture/*.hpkg
+!tests/fixture/*.deb
