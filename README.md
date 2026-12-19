@@ -8,8 +8,8 @@ It's an alternative to HaikuDepot, and it replaces PowerUp. On VitruvianOS (V\OS
 BeOS-like OS based on Linux) it installs and updates apps from those releases.
 
 > **[Download Power Depot 0.3.0](https://github.com/idumych/PowerDepot/releases/tag/v0.3.0)**
-> for Haiku R1/beta6 and Renku OS (`pkgman install ./powerdepot-0.3.0-1-x86_64.hpkg`, or
-> `-arm64.hpkg` on Renku arm64) and VitruvianOS 0.7
+> for Renku OS (`pkgman install ./powerdepot-0.3.0-1-x86_64.hpkg`, or `-arm64.hpkg` on
+> arm64) and VitruvianOS 0.7
 > (`sudo apt install ./powerdepot_0.3.0-1_amd64.deb`, or `_arm64.deb`).
 
 ![Power Depot's window: apps from HaikuPorts and Spritz Depot with their icons, 0 A.D. selected, showing its rating, size, category and a screenshot](docs/screenshots/haiku-main-window.png)
@@ -95,7 +95,7 @@ first: only one package of a name can be installed.
 
 ## Needs
 
-Haiku R1/beta6 or Renku OS, x86_64 or arm64, with `curl` (the package installs it).
+Renku OS, x86_64 or arm64 (the x86_64 package may also run on Haiku R1/beta6), with `curl` (the package installs it).
 
 VitruvianOS 0.7, amd64 or arm64. There Power Depot lists and installs apps from forge
 releases that ship a `.deb` (V\OS's own Store covers its repository): apt installs them,
@@ -119,14 +119,14 @@ database in place of the package kit on V\OS.
 
 ## Status
 
-[Version 0.3.0](https://github.com/idumych/PowerDepot/releases/tag/v0.3.0): packages for Haiku R1/beta6 and Renku OS (x86_64), Renku OS (arm64) and VitruvianOS 0.7 (amd64, arm64).
+[Version 0.3.0](https://github.com/idumych/PowerDepot/releases/tag/v0.3.0): packages for Renku OS (x86_64, arm64) and VitruvianOS 0.7 (amd64, arm64). The x86_64 package may also install on Haiku R1/beta6, but 0.3.0 isn't tested there.
 
 | Platform | State |
 |---|---|
-| Haiku R1/beta6, x86_64 | 0.3.0 tested in QEMU: the catalog with HaikuDepotServer's data and the detail view, installing and uninstalling a HaikuPorts app (2048), a test app installed and updated from a fake Forgejo server. Earlier versions also covered search, filters and opening an app |
-| Renku OS, x86_64 | 0.3.0 tested in QEMU on Renku's x86_64 nightly: the catalog from Renku's repositories (which HaikuDepotServer doesn't know), installing and uninstalling a Renku package, a test app installed and updated from a fake Forgejo server. Earlier versions also took over PowerUp's list and updated PowerUp from its GitHub release |
+| Haiku R1/beta6, x86_64 | Not tested with 0.3.0 (an earlier 0.3.0 build passed the same checks as Renku there). Earlier versions also covered search, filters and opening an app |
+| Renku OS, x86_64 | 0.3.0 tested in QEMU on Renku's x86_64 nightly: the catalog with HaikuDepotServer's data and the detail view, installing and uninstalling a Renku package, a test app installed and updated from a fake Forgejo server. Earlier versions also took over PowerUp's list and updated PowerUp from its GitHub release |
 | VitruvianOS 0.7, amd64 | Tested in QEMU on 0.7.0: the forge apps with their icons and README screenshots, installing PowerPaint from its GitHub release and uninstalling it (V\OS's password window), a test app installed and updated from a fake Forgejo server |
-| VitruvianOS 0.7, arm64 | Tested on emulated arm64 QEMU: the same checks as amd64 |
+| VitruvianOS 0.7, arm64 | Tested on emulated arm64 QEMU: install, launch, the forge apps with their versions, quit. Installs through the password window were tested on amd64 only |
 | Renku OS, arm64 | 0.3.0 tested on the Renku arm64 nightly in emulated QEMU: install, the catalog from Renku's repositories, installing and uninstalling a package, a test app installed and updated from a fake Forgejo server |
 
 ## Licence
