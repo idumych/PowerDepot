@@ -597,6 +597,20 @@ MainWindow::Merge()
 }
 
 
+// Results come in bursts (a check of every forge app, then each one's media), and
+// a merge of thousands of packages takes the window thread a while: one merge after
+// the burst instead of one each, or input waits behind them and is dropped once the
+// window's port is full.
+void
+MainWindow::MergeSoon()
+{
+	if (fMergePending)
+		return;
+	fMergePending = true;
+	PostMessage(MSG_MERGE);
+}
+
+
 bool
 MainWindow::SyncRow(EntryRow* row, const Entry& entry)
 {
@@ -1429,8 +1443,10 @@ MainWindow::MaybeNotify()
 {
 	// which packages are apps comes from HaikuDepotServer: guessed from the names
 	// until then, which counts libraries and tools too
-	if (fNotified || !fPackagesLoaded || !fHdsReceived || fLaunchChecks > 0 || fRefreshing)
+	if (fNotified || !fPackagesLoaded || !fHdsReceived || fLaunchChecks > 0 || fRefreshing
+		|| fMergePending) {
 		return;
+	}
 	fNotified = true;
 	int updates = 0;
 	for (const Entry& entry : fCatalog)
@@ -1756,7 +1772,13 @@ MainWindow::MessageReceived(BMessage* message)
 
 		case MSG_SPRITZ:
 			if (fSpritz.Receive(message))
-				Merge();
+				MergeSoon();
+			break;
+
+		case MSG_MERGE:
+			fMergePending = false;
+			Merge();
+			MaybeNotify();
 			break;
 
 		case MSG_REFRESHED:
@@ -1786,8 +1808,10 @@ MainWindow::MessageReceived(BMessage* message)
 				std::string address = app->address;
 				bool install = app->installAfterCheck;
 				app->installAfterCheck = false;
-				Merge();
-				if (install) {
+				if (!install)
+					MergeSoon();
+				else {
+					Merge();	// Install() needs its entry now
 					if (const Entry* entry = Find(address))
 						Install(*entry);
 				}
@@ -1799,7 +1823,7 @@ MainWindow::MessageReceived(BMessage* message)
 		}
 
 		case MSG_FORGE_MEDIA:
-			Merge();	// ForgeEntries() has the new screenshots
+			MergeSoon();	// ForgeEntries() has the new screenshots
 			break;
 
 		case MSG_SPRITZ_LATEST:
@@ -1810,7 +1834,7 @@ MainWindow::MessageReceived(BMessage* message)
 			if (tag.empty() || (known != fLatestTags.end() && known->second == tag))
 				break;
 			fLatestTags[package] = tag;
-			Merge();
+			MergeSoon();
 			break;
 		}
 

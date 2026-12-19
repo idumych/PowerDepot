@@ -55,6 +55,7 @@ enum {
 	// repository instead of it (SpritzLatestWork.h)
 	MSG_SPRITZ_LATEST = 'sprl',
 	MSG_SPRITZ_FALLBACK = 'sprf',
+	MSG_MERGE = 'mrge',			// MainWindow::MergeSoon()
 
 	// the forge windows
 	MSG_ADDRESS_CHANGED = 'adch',

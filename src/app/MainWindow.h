@@ -81,6 +81,7 @@ private:
 	void LoadSettings();
 	void SaveSettings();
 	void Merge();					// the catalog again from its parts, then the rows
+	void MergeSoon();				// Merge() once the queued messages are handled
 	std::vector<Entry> ForgeEntries() const;
 	void RebuildRows();				// only the rows that match the filter
 	bool SyncRow(EntryRow* row, const Entry& entry);
@@ -131,6 +132,7 @@ private:
 	bool fPackagesLoaded = false;
 	bool fHdsLoading = true;
 	bool fRefreshing = false;
+	bool fMergePending = false;
 	bool fRefreshedForCache = false;	// refreshed once for a repository without a cache
 	std::string fPackagesError, fHdsError;
 
