@@ -65,9 +65,10 @@ uninstall: a small Renku package such as `2048` or `ed`).
 
 ## VitruvianOS (`.deb`, amd64 and arm64)
 
-On V\OS Power Depot lists and installs apps from forge releases only (no repositories, no
-HaikuDepotServer). The same four checks, done with what V\OS has: `install-repo` installs a
-real forge app (PowerPaint, from GitHub) the way Haiku installs 2048 from HaikuPorts. Start
+On V\OS Power Depot lists V\OS's own repository (repo.v-os.dev) with the Store's titles,
+categories and icons, and apps from forge releases (no HaikuDepotServer). The same checks:
+`install-repo` installs BeOhms (`beohms`, a small app) from V\OS's repository the way Renku
+installs 2048. Start
 Power Depot from the desktop's Terminal: started over SSH it has no session, and pkexec then
 finds no password window. The test account's throwaway password answers V\OS's password
 window. Evidence files are the same names, from `dpkg-query -W` in place of pkgman.
@@ -77,25 +78,26 @@ Fixtures: the fake forge with `.deb`s (`tests/fixture/make-hello-deb.sh ARCH`):
     mkdir -p /tmp/pd-forge && cp tests/fixture/hello_1.0.0-1_<arch>.deb /tmp/pd-forge/
     python3 tools/fake-forge.py --port 8765 --packages /tmp/pd-forge > dist/V/evidence/vos-fixture.log 2>&1 &
 
-Fresh state: `sudo apt-get remove -y hello powerpaint` (if installed); delete
+Fresh state: `sudo apt-get remove -y hello beohms` (if installed); delete
 `~/config/settings/PowerDepot` and `~/config/cache/PowerDepot`.
 
 ### catalog
 Steps: start Power Depot; wait until the forge apps have their versions (at most 2 min).
-PASS when: OCR of the window (`vos-screen.txt`) shows "N packages · M apps" and the default
-apps (e.g. "PowerPaint") with their versions.
+PASS when: OCR of the window (`vos-screen.txt`) shows "N packages · M apps", V\OS's
+repository apps (e.g. "artpaint", source "VitruvianOS (stable-nightly)") with their icons,
+and the default forge apps (e.g. "PowerPaint") with their versions.
 
 ### install-repo
-Steps: select PowerPaint; click Install; answer the password window; wait until its Status
-reads "Installed".
-PASS when: `dpkg-query -W powerpaint`, saved to `vos-pkgman.txt`, shows a version, and the
+Steps: type `beohms` in Search; select it; click Install; answer the password window; wait
+until its Status reads "Installed".
+PASS when: `dpkg-query -W beohms`, saved to `vos-pkgman.txt`, shows a version, and the
 row shows "Installed".
 
 ### uninstall
-Steps: with PowerPaint selected, click Uninstall; the confirmation lists "powerpaint" and
+Steps: with BeOhms selected, click Uninstall; the confirmation lists "beohms" and
 nothing else; click Uninstall in it; answer V\OS's package-manager password window.
-PASS when: `dpkg-query -W powerpaint` saved to `vos-uninstalled.txt` says
-"no packages found matching powerpaint".
+PASS when: `dpkg-query -W beohms` saved to `vos-uninstalled.txt` says
+"no packages found matching beohms".
 
 ### forge-update
 Steps: File ▸ Add app from a forge…; type `http://<host LAN IP>:8765/test/hello`; add and
@@ -104,3 +106,10 @@ install it; answer the password window; check `hello` 1.0.0 is installed
 Ctrl+R (Check for updates), select hello and click Update; answer the password window.
 PASS when: `dpkg-query -W hello`, saved to `vos-forge.txt`, shows `1.0.1-1`, and the
 fixture log has a `GET` for `hello_1.0.1-1_*.deb`.
+
+## install-log (every platform)
+
+Steps: after install-repo, choose File ▸ Show log (Alt+L on Renku, Ctrl+L on V\OS).
+PASS when: OCR of the log window, saved to `{p}-log.txt`, shows the install command
+(`$ pkgman install …` on Renku, `$ pkexec /usr/libexec/vos-apt-helper install beohms` on
+V\OS) followed by its output.

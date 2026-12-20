@@ -1,3 +1,14 @@
+powerdepot (0.4.0-1) unstable; urgency=medium
+
+  * Lists and installs the apps in VitruvianOS's own repository, with titles,
+    categories and icons from V\OS's Store; Check for updates refreshes apt's
+    lists through V\OS's password window.
+  * File > Show log: the output of installs, updates and refreshes as it comes.
+  * An install no longer hangs when Power Depot was started from a Terminal
+    with "&".
+
+ -- idumych <19998719+idumych@users.noreply.github.com>  Sat, 19 Dec 2026 20:00:00 +0000
+
 powerdepot (0.3.0-1) unstable; urgency=medium
 
   * First release for VitruvianOS: apps from forge releases (GitHub, GitLab,
