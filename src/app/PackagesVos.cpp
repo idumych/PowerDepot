@@ -3,8 +3,9 @@
 //
 // V\OS: Packages.h from dpkg instead of the package kit. Only the apps are read
 // (packages with a file in /system/apps), not every Debian package, and V\OS itself
-// (the "vos" package, which holds the system's own apps) is left out. There are no
-// repositories: on V\OS Power Depot installs apps from forge releases only.
+// (the "vos" package, which holds the system's own apps) is left out. The repositories
+// are V\OS's own (repo.v-os.dev, by its Release file's origin), from apt's package
+// lists; Debian's are left to V\OS's Store.
 
 #include "Packages.h"
 
@@ -14,6 +15,9 @@
 #include <File.h>
 #include <Path.h>
 
+#include <dirent.h>
+
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 
@@ -77,6 +81,16 @@ HdsArchitecture()
 }
 
 
+static std::string
+ReadFile(const std::string& path)
+{
+	std::ifstream in(path);
+	std::ostringstream text;
+	text << in.rdbuf();
+	return text.str();
+}
+
+
 bool
 ReadRepositories(std::vector<PackageRecord>& records, std::vector<Repository>& repositories,
 	std::vector<std::string>& uncached, std::string& error)
@@ -84,6 +98,41 @@ ReadRepositories(std::vector<PackageRecord>& records, std::vector<Repository>& r
 	records.clear();
 	repositories.clear();
 	uncached.clear();
+	static const std::string kLists = "/var/lib/apt/lists/";
+	const std::string end = std::string("_binary-") + POWERUP_ARCH + "_Packages";
+	DIR* dir = opendir(kLists.c_str());
+	if (dir == nullptr)
+		return true;
+	while (dirent* item = readdir(dir)) {
+		// <host>_<path>_dists_<suite>_<component>_binary-<arch>_Packages, compressed as
+		// apt keeps it on V\OS (.lz4)
+		std::string name = item->d_name;
+		size_t dists = name.find("_dists_"), at = name.rfind(end);
+		if (dists == std::string::npos || at == std::string::npos
+				|| (at + end.size() < name.size() && name[at + end.size()] != '.'))
+			continue;
+		size_t suiteEnd = name.find('_', dists + 7);
+		std::string origin, suite;
+		for (const char* release : { "_InRelease", "_Release" }) {
+			std::string text = ReadFile(kLists + name.substr(0, suiteEnd) + release);
+			if (!text.empty()) {
+				ReadAptRelease(text, origin, suite);
+				break;
+			}
+		}
+		if (origin != "Vitruvian OS")
+			continue;
+		std::string repository = "VitruvianOS (" + suite + ")";
+		if (std::none_of(repositories.begin(), repositories.end(),
+				[&](const Repository& r) { return r.name == repository; }))
+			repositories.push_back({ repository, repository });
+		std::string text;
+		if (Run({ "/usr/lib/apt/apt-helper", "cat-file", kLists + name }, text) != 0)
+			continue;
+		for (PackageRecord& record : ReadAptPackages(text, repository))
+			records.push_back(std::move(record));
+	}
+	closedir(dir);
 	return true;
 }
 

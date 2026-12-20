@@ -19,8 +19,8 @@ public:
 	{
 		BAboutWindow* about = new BAboutWindow("Power Depot", kSignature);
 #ifdef APP_VOS
-		about->AddDescription("Finds, installs and updates apps from forge releases "
-			"(GitHub, GitLab, Codeberg).");
+		about->AddDescription("Finds, installs and updates apps from VitruvianOS's "
+			"repository and forge releases (GitHub, GitLab, Codeberg).");
 #else
 		about->AddDescription("Finds, installs and updates apps from the system's "
 			"repositories, HaikuDepotServer and forge releases (GitHub, GitLab, Codeberg).");

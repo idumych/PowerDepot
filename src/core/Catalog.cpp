@@ -1,5 +1,6 @@
 #include "Catalog.h"
 #include "Defaults.h"
+#include "Json.h"
 #include "Source.h"
 
 #include <algorithm>
@@ -325,6 +326,132 @@ ReadDpkgPackages(const std::string& output)
 		records.push_back(r);
 	}
 	return records;
+}
+
+
+// "Key: value" fields of one control-file stanza; continuation lines (starting with a
+// space) are added to the last field, a line each.
+static std::map<std::string, std::string>
+Stanza(std::istream& in)
+{
+	std::map<std::string, std::string> fields;
+	std::string line, key;
+	while (std::getline(in, line)) {
+		if (!line.empty() && line.back() == '\r')
+			line.pop_back();
+		if (line.empty()) {
+			if (fields.empty())
+				continue;	// blank lines between stanzas
+			break;
+		}
+		if (line[0] == ' ' || line[0] == '\t') {
+			if (!key.empty())
+				fields[key] += "\n" + line.substr(1);
+			continue;
+		}
+		size_t colon = line.find(':');
+		if (colon == std::string::npos)
+			continue;
+		key = line.substr(0, colon);
+		size_t start = line.find_first_not_of(" \t", colon + 1);
+		fields[key] = start == std::string::npos ? "" : line.substr(start);
+	}
+	return fields;
+}
+
+
+std::vector<PackageRecord>
+ReadAptPackages(const std::string& text, const std::string& repository)
+{
+	static const std::vector<std::string> kNoApp = { "libs", "libdevel", "oldlibs", "debug",
+		"doc", "devel", "fonts", "kernel", "x11" };
+	std::vector<PackageRecord> records;
+	std::istringstream in(text);
+	while (in) {
+		std::map<std::string, std::string> f = Stanza(in);
+		if (f["Package"].empty() || f["Version"].empty())
+			continue;
+		PackageRecord r;
+		r.name = f["Package"];
+		r.version = f["Version"];
+		r.repository = r.repositoryIdentifier = repository;
+		std::string description = f["Description"];
+		size_t nl = description.find('\n');
+		r.summary = description.substr(0, nl);
+		if (nl != std::string::npos) {
+			// Debian's description: " ." is an empty line
+			std::istringstream lines(description.substr(nl + 1));
+			std::string line;
+			while (std::getline(lines, line)) {
+				if (!r.description.empty())
+					r.description += "\n";
+				if (line != ".")
+					r.description += line;
+			}
+		}
+		r.size = atoll(f["Size"].c_str());
+		if (!f["Homepage"].empty())
+			r.urls.push_back(f["Homepage"]);
+		std::string maintainer = f["Maintainer"].substr(0, f["Maintainer"].find('<'));
+		while (!maintainer.empty() && maintainer.back() == ' ')
+			maintainer.pop_back();
+		if (!maintainer.empty())
+			r.copyrights.push_back(maintainer);
+		std::string section = f["Section"].substr(f["Section"].rfind('/') + 1);
+		if (std::find(kNoApp.begin(), kNoApp.end(), section) != kNoApp.end()
+				|| EndsWith(r.name, "-dbgsym"))
+			r.providesApp = 0;
+		records.push_back(std::move(r));
+	}
+	return records;
+}
+
+
+void
+ReadAptRelease(const std::string& text, std::string& origin, std::string& suite)
+{
+	std::istringstream in(text);
+	std::map<std::string, std::string> f = Stanza(in);
+	if (f.count("Origin") == 0 && in)
+		f = Stanza(in);		// InRelease: the signature's header, a blank line, the fields
+	origin = f["Origin"];
+	suite = f["Suite"];
+}
+
+
+bool
+ReadStoreCatalog(const std::string& json, std::map<std::string, HdsPackage>& packages,
+	std::vector<HdsCategory>& categories, std::map<std::string, std::string>& icons,
+	std::string& error)
+{
+	Json root;
+	if (!ParseJson(json, root) || root["entries"].type != Json::Array) {
+		error = "The Store's catalog can't be read.";
+		return false;
+	}
+	for (const Json& entry : root["entries"].items) {
+		if (entry["origin"].str != "native" || entry["kind"].str != "app")
+			continue;
+		std::string category = entry["category"].str;
+		std::string code = Lower(category);
+		if (!code.empty() && std::none_of(categories.begin(), categories.end(),
+				[&](const HdsCategory& c) { return c.code == code; }))
+			categories.push_back({ code, category });
+		for (const Json& name : entry["packages"].items) {
+			if (name.str.empty())
+				continue;
+			HdsPackage& p = packages[name.str];
+			p.name = name.str;
+			p.title = entry["name"].str;
+			p.summary = entry["summary"].str;
+			if (!code.empty())
+				p.categories = { code };
+			p.desktop = p.nativeDesktop = true;
+			if (!entry["icon"].str.empty())
+				icons[name.str] = entry["icon"].str;
+		}
+	}
+	return true;
 }
 
 

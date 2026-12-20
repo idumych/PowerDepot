@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
+#include <functional>
 #include <sstream>
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -10,7 +11,8 @@
 
 
 static int
-RunWith(const std::vector<std::string>& argv, std::string& output, const std::string* input)
+RunWith(const std::vector<std::string>& argv, std::string& output, const std::string* input,
+	const std::function<void(const std::string&)>* onOutput = nullptr)
 {
 	output.clear();
 	if (argv.empty())
@@ -42,6 +44,9 @@ RunWith(const std::vector<std::string>& argv, std::string& output, const std::st
 		return -1;
 	}
 	if (pid == 0) {
+		// no terminal: started from a shell, the app shares it, and apt touching it
+		// stopped the whole job (SIGTTOU); pkexec then asks in its window, not there
+		setsid();
 		dup2(fds[1], 1);
 		dup2(fds[1], 2);
 		close(fds[0]);
@@ -50,6 +55,12 @@ RunWith(const std::vector<std::string>& argv, std::string& output, const std::st
 			dup2(in[0], 0);
 			close(in[0]);
 			close(in[1]);
+		} else {
+			int null = open("/dev/null", O_RDONLY);
+			if (null >= 0) {
+				dup2(null, 0);
+				close(null);
+			}
 		}
 		execvp(args[0], args.data());
 		_exit(127);
@@ -78,6 +89,8 @@ RunWith(const std::vector<std::string>& argv, std::string& output, const std::st
 			break;
 		}
 		output.append(buffer, n);
+		if (onOutput != nullptr)
+			(*onOutput)(std::string(buffer, n));
 	}
 	close(fds[0]);
 	int status;
@@ -101,6 +114,14 @@ int
 Run(const std::vector<std::string>& argv, std::string& output, const std::string& input)
 {
 	return RunWith(argv, output, &input);
+}
+
+
+int
+Run(const std::vector<std::string>& argv, std::string& output,
+	const std::function<void(const std::string&)>& onOutput)
+{
+	return RunWith(argv, output, nullptr, &onOutput);
 }
 
 

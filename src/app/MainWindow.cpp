@@ -38,6 +38,7 @@
 #include "DetailView.h"
 #include "ForgeMediaWork.h"
 #include "ForgeWindows.h"
+#include "LogWindow.h"
 #include "PlanWindow.h"
 #include "SpritzLatest.h"
 #include "SpritzLatestWork.h"
@@ -277,6 +278,7 @@ MainWindow::MainWindow()
 	// refreshes the repositories and checks the forge apps, like PowerUp's item
 	menu->AddItem(fRefreshItem = new BMenuItem("Check for updates",
 		new BMessage(MSG_REFRESH), 'R'));
+	menu->AddItem(new BMenuItem("Show log", new BMessage(MSG_SHOW_LOG), 'L'));
 	menu->AddSeparatorItem();
 	BMenuItem* about = new BMenuItem("About Power Depot" B_UTF8_ELLIPSIS,
 		new BMessage(B_ABOUT_REQUESTED));
@@ -390,9 +392,8 @@ MainWindow::MainWindow()
 		Check(app);
 	}
 	std::thread(PackagesThread, BMessenger(this), false, true).detach();
-#ifdef APP_VOS
-	fHdsLoading = false;	// neither HaikuDepotServer nor Spritz Depot: Haiku's packages
-#else
+#ifndef APP_VOS
+	// Spritz Depot has Haiku's packages only
 	std::thread(SpritzThread, BMessenger(this)).detach();
 #endif
 }
@@ -838,8 +839,13 @@ MainWindow::UpdateHeader()
 		add("refreshing repositories" B_UTF8_ELLIPSIS);
 	if (!fPackagesError.empty())
 		add(fPackagesError);
-	if (fHdsLoading)
+	if (fHdsLoading) {
+#ifdef APP_VOS
+		add("loading the Store's app data" B_UTF8_ELLIPSIS);
+#else
 		add("loading HaikuDepotServer data" B_UTF8_ELLIPSIS);
+#endif
+	}
 	else if (!fHdsError.empty())
 		add(fHdsError);
 	fSubtitle->SetText(subtitle.c_str());
@@ -1480,6 +1486,24 @@ MainWindow::MessageReceived(BMessage* message)
 				window->Show();
 			}
 			break;
+
+		case MSG_SHOW_LOG:
+			if (fLogWindow.SendMessage(MSG_SHOW_LOG) != B_OK) {
+				BWindow* window = NewLogWindow(this, fLog);
+				fLogWindow = BMessenger(window);
+				window->Show();
+			}
+			break;
+
+		case MSG_LOG:
+		{
+			// shortcut: the last 256 KB only, enough for a few installs
+			fLog += message->GetString("text", "");
+			if (fLog.size() > 256 * 1024)
+				fLog.erase(0, fLog.size() - 256 * 1024);
+			fLogWindow.SendMessage(message);
+			break;
+		}
 
 		case MSG_FIND_WINDOW:
 			if (fFindWindow.SendMessage(MSG_FIND_WINDOW) != B_OK) {

@@ -5,7 +5,8 @@
 Finds, installs and updates apps on Haiku and Renku OS, from the system's package
 repositories and from developers' own releases on GitHub, GitLab and Codeberg.
 It's an alternative to HaikuDepot, and it replaces PowerUp. On VitruvianOS (V\OS, a
-BeOS-like OS based on Linux) it installs and updates apps from those releases.
+BeOS-like OS based on Linux) it installs and updates apps from V\OS's own repository and
+from those releases.
 
 > **[Download Power Depot 0.3.0](https://github.com/idumych/PowerDepot/releases/tag/v0.3.0)**
 > for Renku OS (`pkgman install ./powerdepot-0.3.0-1-x86_64.hpkg`, or `-arm64.hpkg` on
@@ -34,6 +35,9 @@ BeOS-like OS based on Linux) it installs and updates apps from those releases.
   as in HaikuDepot; Show ▸ Updates still lists them to update one by one. Power Depot
   sends a notification when apps can be updated. File ▸ Check for updates (Alt+R)
   refreshes the repositories and checks the forge apps again.
+- **The log:** File ▸ Show log (Alt+L; Ctrl+L on V\OS) shows what `pkgman` (apt on V\OS)
+  and the downloads print while Power Depot installs, updates, uninstalls and refreshes,
+  as it happens.
 - **Apps from forges** (PowerUp's job): add a project's address, for example
   `https://github.com/idumych/PowerVM`, with File ▸ Add app from a forge…, or search
   GitHub, GitLab and Codeberg for apps made for Haiku and Renku with File ▸ Find apps
@@ -53,7 +57,8 @@ BeOS-like OS based on Linux) it installs and updates apps from those releases.
 
 ![Power Depot on VitruvianOS: the Power apps from their GitHub releases, PowerPaint selected and installed, with its icon and the screenshots from its README](docs/screenshots/vos-forge-apps.png)
 
-*On VitruvianOS 0.7: apps from forge releases, installed through apt.*
+*On VitruvianOS 0.7: apps from forge releases, installed through apt. V\OS's own
+repository's apps (ArtPaint, BePDF, Vision…) are listed with them.*
 
 ## Replacing PowerUp
 
@@ -67,6 +72,8 @@ removed, from `~/config/settings/PowerUp`.
 |---|---|
 | Packages, versions, what's installed | the package kit: the repositories `pkgman` is set up with |
 | Titles, descriptions, icons, screenshots, ratings, categories | HaikuDepotServer's public data, the files HaikuDepot downloads, kept in `~/config/cache/PowerDepot` and fetched again once a day |
+| On VitruvianOS: packages, versions, what's installed | apt's package lists for V\OS's own repository (repo.v-os.dev, told by its Release file's origin), and dpkg |
+| On VitruvianOS: titles, icons and categories of V\OS's apps | the Store's catalog that V\OS ships (`/system/data/store/catalog.json`), the icons it names fetched once into `~/config/cache/PowerDepot/store` |
 | Apps from forges | the GitHub, GitLab and Forgejo/Gitea release APIs (on GitHub and Forgejo only when the release page's redirect names a new tag); each app's icon from its release package (read without installing it, once per release) and its screenshots from its README (fetched once a day), kept in `~/config/cache/PowerDepot/forge` |
 | Titles, descriptions, icons, screenshots and categories of [Spritz Depot](https://spritzdepot.desktoponfire.com)'s packages | Spritz Depot's repository page and its apps' cichétos, kept in `~/config/cache/PowerDepot/spritz` and fetched again once a day |
 
@@ -97,9 +104,11 @@ first: only one package of a name can be installed.
 
 Renku OS, x86_64 or arm64 (the x86_64 package may also run on Haiku R1/beta6), with `curl` (the package installs it).
 
-VitruvianOS 0.7, amd64 or arm64. There Power Depot lists and installs apps from forge
-releases that ship a `.deb` (V\OS's own Store covers its repository): apt installs them,
-and V\OS asks for your password in its own window.
+VitruvianOS 0.7, amd64 or arm64. There Power Depot lists and installs the packages in
+V\OS's own repository and apps from forge releases that ship a `.deb`. Debian's
+packages are left to V\OS's Store. apt installs them through V\OS's package helper, and
+V\OS asks for your password in its own window, also for File ▸ Check for updates (which
+runs `apt-get update`).
 
 ## Build
 

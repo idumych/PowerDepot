@@ -38,9 +38,11 @@ cat > "$CACHE/shim.h" <<'EOF'
 typedef unsigned long addr_t;
 EOF
 
-INC="-I$H"
-for d in "$H"/os "$H"/os/*/; do INC="$INC -I$d"; done
+# the app's directories first: its own headers (Catalog.h) can share a name with Haiku's
+INC=""
 for d in ${TYPECHECK_INCLUDES:-}; do INC="$INC -I$ROOT/$d"; done
+INC="$INC -I$H"
+for d in "$H"/os "$H"/os/*/; do INC="$INC -I$d"; done
 
 [ -n "${TYPECHECK_SRCS:-}" ] || { echo "haiku-typecheck: TYPECHECK_SRCS is empty" >&2; exit 1; }
 # from the app's root, so a glob ("src/ui/*.cpp") expands to every file:
