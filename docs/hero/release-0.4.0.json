@@ -1,0 +1,71 @@
+{
+  "name": "Power Depot 0.4.0",
+  "title": [
+    "V\\OS's own apps,",
+    "and a live log."
+  ],
+  "subtitle": [
+    "VitruvianOS's repository joins the forge apps,",
+    "and File > Show log follows every install."
+  ],
+  "chips": [
+    [
+      "VitruvianOS",
+      ".deb"
+    ],
+    [
+      "Renku OS",
+      ".hpkg"
+    ],
+    [
+      "Show log",
+      "Alt+L"
+    ]
+  ],
+  "footer": "repo.v-os.dev  ·  Store icons  ·  pkgman / apt log",
+  "style": "beos",
+  "cards": [
+    {
+      "path": "../screenshots/vos-repository-app.png",
+      "caption": "V\\OS's repository · VitruvianOS",
+      "crop": [
+        0,
+        22,
+        872,
+        674
+      ],
+      "x": 590,
+      "y": 40,
+      "width": 420,
+      "angle": -3
+    },
+    {
+      "path": "../screenshots/vos-repository-app.png",
+      "caption": "ArtPaint from repo.v-os.dev",
+      "crop": [
+        17,
+        440,
+        626,
+        545
+      ],
+      "x": 640,
+      "y": 455,
+      "width": 380,
+      "angle": 2
+    },
+    {
+      "path": "../screenshots/renku-install-log.png",
+      "caption": "Show log · Renku OS",
+      "crop": [
+        111,
+        150,
+        758,
+        553
+      ],
+      "x": 880,
+      "y": 175,
+      "width": 380,
+      "angle": 3
+    }
+  ]
+}
