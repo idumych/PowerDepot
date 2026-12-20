@@ -56,6 +56,8 @@ enum {
 	MSG_SPRITZ_LATEST = 'sprl',
 	MSG_SPRITZ_FALLBACK = 'sprf',
 	MSG_MERGE = 'mrge',			// MainWindow::MergeSoon()
+	MSG_LOG = 'logt',			// "text" for the log: a command and its output as it comes
+	MSG_SHOW_LOG = 'slog',
 
 	// the forge windows
 	MSG_ADDRESS_CHANGED = 'adch',

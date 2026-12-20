@@ -90,6 +90,26 @@ std::vector<Entry> MergeCatalog(const std::vector<PackageRecord>& repository,
 // maintainer (without the e-mail address) stands in for the copyright.
 std::vector<PackageRecord> ReadDpkgPackages(const std::string& output);
 
+// V\OS: a repository's package index, as apt keeps it (/var/lib/apt/lists/…_Packages:
+// "Package: …" stanzas with "Version", "Description" (the summary, then the description
+// on lines starting with a space), "Size", "Homepage", "Maintainer", "Section"), with
+// repository as each record's repository. Libraries, debug symbols, documentation and
+// development packages (by Section, or a -dbgsym name) don't provide an app; for the
+// others it's unknown.
+std::vector<PackageRecord> ReadAptPackages(const std::string& text, const std::string& repository);
+
+// V\OS: from an apt Release or InRelease file, its "Origin" and "Suite" ("" when missing).
+void ReadAptRelease(const std::string& text, std::string& origin, std::string& suite);
+
+// V\OS: the Store's catalog (/system/data/store/catalog.json), standing in for
+// HaikuDepotServer: the native apps (origin "native", kind "app") by package name, with
+// the Store's name as the title, its summary and category (its name in lower case as
+// the code), as desktop apps; the categories in the order first seen; and each app's
+// icon address. False with error set on malformed JSON.
+bool ReadStoreCatalog(const std::string& json, std::map<std::string, HdsPackage>& packages,
+	std::vector<HdsCategory>& categories, std::map<std::string, std::string>& icons,
+	std::string& error);
+
 // V\OS: from a package's file list (/var/lib/dpkg/info/NAME.list), its app (the first
 // path right inside /system/apps) and its Deskbar menu link (under
 // /system/data/deskbar/menu/), each "" when it has none.

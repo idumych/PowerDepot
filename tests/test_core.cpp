@@ -188,6 +188,12 @@ TestRun()
 	CHECK(out == "hi\nerr\n");
 	CHECK(Run({"no-such-program-powerup"}, out) == -1);
 	CHECK(Run({"echo", "a 'b' $HOME"}, out) == 0 && out == "a 'b' $HOME\n");
+	std::string streamed;
+	CHECK(Run({"sh", "-c", "echo one; echo two >&2; exit 1"}, out,
+		[&](const std::string& piece) { streamed += piece; }) == 1);
+	CHECK(out == "one\ntwo\n" && streamed == out);
+	// no terminal and nothing to read, even when the app has both
+	CHECK(Run({"sh", "-c", "cat; tty || true"}, out) == 0 && out == "not a tty\n");
 
 	// A program started while another Run() is under way doesn't inherit its
 	// pipe (close-on-exec), or that Run() could wait for it to end too. Counted
@@ -949,6 +955,54 @@ TestDpkg()
 
 
 static void
+TestApt()
+{
+	std::vector<PackageRecord> r = ReadAptPackages(
+		"Package: artpaint\nVersion: 0.0+git20260920-1+vos2+deb13\nSection: graphics\n"
+		"Maintainer: The Vitruvian Project <dev@v-os.dev>\nSize: 812345\n"
+		"Homepage: https://github.com/HaikuArchives/ArtPaint\n"
+		"Description: Paint program\n Draws pictures.\n .\n With layers.\n\n"
+		"Package: artpaint-dbgsym\nVersion: 1\nSection: debug\nDescription: symbols\n\n"
+		"\n"
+		"Package: libsdl3-0\nVersion: 3.2\nSection: libs\n\n"
+		"Package: noversion\n", "VitruvianOS (stable-nightly)");
+	CHECK(r.size() == 3);
+	CHECK(r[0].name == "artpaint" && r[0].version == "0.0+git20260920-1+vos2+deb13"
+		&& r[0].summary == "Paint program" && r[0].description == "Draws pictures.\n\nWith layers."
+		&& r[0].size == 812345 && r[0].urls[0] == "https://github.com/HaikuArchives/ArtPaint"
+		&& r[0].copyrights[0] == "The Vitruvian Project" && r[0].providesApp == -1
+		&& r[0].repository == "VitruvianOS (stable-nightly)");
+	CHECK(r[1].providesApp == 0 && r[2].providesApp == 0);
+
+	std::string origin, suite;
+	ReadAptRelease("-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\nOrigin: Vitruvian OS\n"
+		"Label: vitruvian\nSuite: stable-nightly\nMD5Sum:\n abc 12 main/x\n", origin, suite);
+	CHECK(origin == "Vitruvian OS" && suite == "stable-nightly");
+	ReadAptRelease("Origin: Debian\nSuite: stable\n", origin, suite);
+	CHECK(origin == "Debian" && suite == "stable");
+
+	std::map<std::string, HdsPackage> packages;
+	std::vector<HdsCategory> categories;
+	std::map<std::string, std::string> icons;
+	std::string error;
+	CHECK(ReadStoreCatalog(R"({"entries": [
+		{"kind": "app", "name": "3D Chess", "category": "Game", "packages": ["3dchess"],
+			"origin": "debian"},
+		{"kind": "app", "name": "ArtPaint", "summary": "Paint", "category": "Graphics",
+			"icon": "https://store.v-os.dev/a.png", "packages": ["artpaint"], "origin": "native"},
+		{"kind": "component", "name": "EFL", "packages": ["libelementary1"]},
+		{"kind": "app", "name": "BeMines", "category": "Game", "packages": ["bemines"],
+			"origin": "native"}]})", packages, categories, icons, error));
+	CHECK(packages.size() == 2 && packages["artpaint"].title == "ArtPaint"
+		&& packages["artpaint"].summary == "Paint" && packages["artpaint"].desktop
+		&& packages["artpaint"].categories == std::vector<std::string>({"graphics"}));
+	CHECK(categories.size() == 2 && categories[0].code == "graphics"
+		&& categories[0].name == "Graphics" && categories[1].code == "game");
+	CHECK(icons.size() == 1 && icons["artpaint"] == "https://store.v-os.dev/a.png");
+	CHECK(!ReadStoreCatalog("[", packages, categories, icons, error) && !error.empty());
+}
+
+static void
 TestMatches()
 {
 	Entry e;
@@ -1297,6 +1351,7 @@ main()
 	TestForgeSameName();
 	TestAuthor();
 	TestDpkg();
+	TestApt();
 	TestMatches();
 	TestSpritz();
 	TestSpritzLatest();

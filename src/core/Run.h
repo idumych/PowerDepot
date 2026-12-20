@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,10 @@ int Run(const std::vector<std::string>& argv, std::string& output);
 
 // The same, with input written to the program's standard input (then closed).
 int Run(const std::vector<std::string>& argv, std::string& output, const std::string& input);
+
+// The same, calling onOutput with each piece of the output as it comes (for a log).
+int Run(const std::vector<std::string>& argv, std::string& output,
+	const std::function<void(const std::string&)>& onOutput);
 
 // For curl run with -w "\n%{http_code}": takes the HTTP status off the end of
 // output and returns it, or 0 when there is none.

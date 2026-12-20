@@ -176,6 +176,8 @@ private:
 	BMenuItem* fRefreshItem;
 	BMessenger fAddWindow;
 	BMessenger fFindWindow;
+	BMessenger fLogWindow;
+	std::string fLog;		// what the log window shows (MSG_LOG)
 
 	std::vector<std::string> fRemoved;	// AddressKeys of default apps the user removed
 	int fLaunchChecks = 0;	// forge checks still running from launch, for the notification

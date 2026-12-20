@@ -31,6 +31,30 @@
 
 static std::mutex sPkgmanLock;		// one pkgman at a time
 
+
+static void
+Log(BMessenger target, const std::string& text)
+{
+	BMessage message(MSG_LOG);
+	message.AddString("text", text.c_str());
+	target.SendMessage(&message);
+}
+
+
+// Runs argv like Run(), its command line and output going to the log as they come.
+static int
+RunLogged(BMessenger target, const std::vector<std::string>& argv, std::string& output)
+{
+	std::string line = "\n$";
+	for (const std::string& arg : argv)
+		line += " " + arg;
+	Log(target, line + "\n");
+	int status = Run(argv, output, [&](const std::string& piece) { Log(target, piece); });
+	if (status != 0)
+		Log(target, status < 0 ? "(could not start)\n" : "(exit status " + std::to_string(status) + ")\n");
+	return status;
+}
+
 // shortcut: English only; HaikuDepotServer has the descriptions in other languages too
 static const char* kLanguage = "en";
 
@@ -225,7 +249,7 @@ StaleFiles(const HdsFiles& files, const std::vector<std::string>& codes)
 }
 
 
-static void
+[[maybe_unused]] static void	// V\OS has the Store's data instead
 SyncHds(BMessenger target, const std::vector<Repository>& repositories)
 {
 	// one sync at a time (launch and Check for updates can overlap): two would
@@ -276,23 +300,78 @@ SyncHds(BMessenger target, const std::vector<Repository>& repositories)
 }
 
 
+#ifdef APP_VOS
+// V\OS: the Store's catalog in place of HaikuDepotServer's data (HaikuDepotServer
+// knows Haiku's packages only): titles, categories and icons of V\OS's native apps.
+// The icons are downloaded into the cache once: the cached ones at once, then all.
+static void
+SyncStore(BMessenger target)
+{
+	static std::mutex sLock;
+	std::lock_guard<std::mutex> lock(sLock);
+
+	// shortcut: the catalog V\OS ships, updated with the vos package, not the Store's online one
+	std::string json, error;
+	HdsData data;
+	std::map<std::string, std::string> iconUrls;
+	if (!ReadFile("/system/data/store/catalog.json", json)
+		|| !ReadStoreCatalog(json, data.packages, data.categories, iconUrls, error))
+		data.error = "V\\OS's Store catalog is missing";
+	std::string dir = std::string(CacheDirectory().Path()) + "/store";
+	mkdir(dir.c_str(), 0755);
+	auto send = [&](bool more) {
+		HdsData* copy = new HdsData;
+		copy->packages = data.packages;
+		copy->categories = data.categories;
+		copy->error = data.error;
+		copy->more = more;
+		for (const auto& [name, url] : iconUrls) {
+			std::string png;
+			if (ReadFile(dir + "/" + name + ".png", png) && !png.empty())
+				copy->icons[name].png16 = copy->icons[name].png32 = copy->icons[name].png64 = png;
+		}
+		BMessage message(MSG_HDS);
+		message.AddPointer("data", copy);
+		if (target.SendMessage(&message) != B_OK)
+			delete copy;
+	};
+
+	std::vector<std::pair<std::string, std::string>> missing;
+	for (const auto& [name, url] : iconUrls) {
+		struct stat st;
+		// package names have no '/' (Debian's rules); checked as they name a file
+		if (name.find('/') == std::string::npos && stat((dir + "/" + name + ".png").c_str(), &st) != 0)
+			missing.push_back({ url, dir + "/" + name + ".png" });
+	}
+	send(!missing.empty());
+	if (missing.empty())
+		return;
+	for (const auto& [url, file] : missing) {
+		std::string failed;
+		Download(url, file, "30", failed, "1M");
+	}
+	send(false);
+}
+#endif
+
+
 void
 PackagesThread(BMessenger target, bool refresh, bool hds)
 {
-#ifdef APP_VOS
-	// no repositories to refresh, and HaikuDepotServer knows Haiku's packages only
-	hds = false;
-#endif
 	if (refresh) {
 		BMessage refreshed(MSG_REFRESHED);
 		std::string output;
-#ifndef APP_VOS
 		{
 			std::lock_guard<std::mutex> lock(sPkgmanLock);
-			if (Run({"pkgman", "refresh"}, output) != 0)
+#ifdef APP_VOS
+			// root, through V\OS's own helper and its password window
+			if (RunLogged(target, {"pkexec", "/usr/libexec/vos-apt-helper", "update"}, output) != 0)
+				refreshed.AddString("error", AptReason(output).c_str());
+#else
+			if (RunLogged(target, {"pkgman", "refresh"}, output) != 0)
 				refreshed.AddString("error", PkgmanReason(output).c_str());
-		}
 #endif
+		}
 		target.SendMessage(&refreshed);
 	}
 
@@ -306,8 +385,13 @@ PackagesThread(BMessenger target, bool refresh, bool hds)
 		delete data;
 		return;
 	}
+#ifdef APP_VOS
+	if (hds)
+		SyncStore(target);
+#else
 	if (hds)
 		SyncHds(target, repositories);
+#endif
 }
 
 
@@ -493,10 +577,10 @@ SearchThread(BMessenger target, int32 generation, SearchRequest request)
 // ── pkgman ──
 
 #ifdef APP_VOS
-// V\OS: pkgman's arguments ("install FILE", "uninstall NAME…", with or without -y) as
-// apt's. simulate: apt-get -s, which plans without root; else through pkexec, whose
-// password window is V\OS's own: apt-get for a downloaded .deb, V\OS's package helper
-// to remove (it takes package names only).
+// V\OS: pkgman's arguments ("install FILE", "install NAME…", "update NAME…",
+// "uninstall NAME…", with or without -y) as apt's. simulate: apt-get -s, which plans
+// without root; else through pkexec, whose password window is V\OS's own: apt-get for
+// a downloaded .deb, V\OS's package helper for package names (it takes names only).
 static std::vector<std::string>
 AptCommand(std::vector<std::string> argv, bool simulate)
 {
@@ -510,8 +594,10 @@ AptCommand(std::vector<std::string> argv, bool simulate)
 		command = { "env", "LC_ALL=C", "apt-get", "-s", remove ? "remove" : "install", "--" };
 	else if (remove)
 		command = { "pkexec", "/usr/libexec/vos-apt-helper", "remove" };
-	else
+	else if (argv[0].find('/') != std::string::npos)
 		command = { "pkexec", "/usr/bin/apt-get", "install", "-y", "--" };
+	else
+		command = { "pkexec", "/usr/libexec/vos-apt-helper", "install" };
 	command.insert(command.end(), argv.begin(), argv.end());
 	return command;
 }
@@ -579,6 +665,7 @@ ForgeInstallThread(BMessenger target, BMessage run, Release release)
 	std::string output;
 	std::atomic<int> status{0};
 	std::atomic<bool> done{false};
+	Log(target, "\nDownloading " + release.assetUrl + "\n");
 	std::thread download([&] {
 		// the package ForgeMediaThread read the icon from, if it kept it
 		status = TakeForgePackage(release, file) ? 0
@@ -604,6 +691,7 @@ ForgeInstallThread(BMessenger target, BMessage run, Release release)
 		target.SendMessage(&progress);
 	}
 
+	Log(target, status == 0 ? "Downloaded.\n" : "The download failed.\n");
 	if (status != 0) {
 		unlink(file.c_str());
 		BMessage reply(MSG_INSTALLED);
@@ -630,11 +718,11 @@ PkgmanThread(BMessenger target, std::vector<std::string> argv, std::vector<std::
 	{
 		std::lock_guard<std::mutex> lock(sPkgmanLock);
 #ifdef APP_VOS
-		if (Run(AptCommand(argv, false), output) != 0)
+		if (RunLogged(target, AptCommand(argv, false), output) != 0)
 			reply.AddString("error", AptReason(output).c_str());
 #else
 		argv.insert(argv.begin(), "pkgman");
-		if (Run(argv, output) != 0)
+		if (RunLogged(target, argv, output) != 0)
 			reply.AddString("error", PkgmanReason(output).c_str());
 #endif
 	}
