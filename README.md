@@ -8,10 +8,10 @@ It's an alternative to HaikuDepot, and it replaces PowerUp. On VitruvianOS (V\OS
 BeOS-like OS based on Linux) it installs and updates apps from V\OS's own repository and
 from those releases.
 
-> **[Download Power Depot 0.3.0](https://github.com/idumych/PowerDepot/releases/tag/v0.3.0)**
-> for Renku OS (`pkgman install ./powerdepot-0.3.0-1-x86_64.hpkg`, or `-arm64.hpkg` on
+> **[Download Power Depot 0.4.0](https://github.com/idumych/PowerDepot/releases/tag/v0.4.0)**
+> for Renku OS (`pkgman install ./powerdepot-0.4.0-1-x86_64.hpkg`, or `-arm64.hpkg` on
 > arm64) and VitruvianOS 0.7
-> (`sudo apt install ./powerdepot_0.3.0-1_amd64.deb`, or `_arm64.deb`).
+> (`sudo apt install ./powerdepot_0.4.0-1_amd64.deb`, or `_arm64.deb`).
 
 ![Power Depot's window: apps from HaikuPorts and Spritz Depot with their icons, 0 A.D. selected, showing its rating, size, category and a screenshot](docs/screenshots/haiku-main-window.png)
 
@@ -59,6 +59,14 @@ from those releases.
 
 *On VitruvianOS 0.7: apps from forge releases, installed through apt. V\OS's own
 repository's apps (ArtPaint, BePDF, Vision…) are listed with them.*
+
+![Power Depot 0.4.0 on VitruvianOS 0.7: the apps in V\OS's own repository with the Store's icons, ArtPaint selected with its version, size, repository and category](docs/screenshots/vos-repository-app.png)
+
+*VitruvianOS 0.7: V\OS's own repository, with the Store's icons and categories.*
+
+![Power Depot 0.4.0 on Renku OS: 2048 installed from HaikuPorts, with the log window showing pkgman's output as it ran](docs/screenshots/renku-install-log.png)
+
+*Renku OS: File ▸ Show log while 2048 installs.*
 
 ## Replacing PowerUp
 
@@ -128,15 +136,15 @@ database in place of the package kit on V\OS.
 
 ## Status
 
-[Version 0.3.0](https://github.com/idumych/PowerDepot/releases/tag/v0.3.0): packages for Renku OS (x86_64, arm64) and VitruvianOS 0.7 (amd64, arm64). The x86_64 package may also install on Haiku R1/beta6, but 0.3.0 isn't tested there.
+[Version 0.4.0](https://github.com/idumych/PowerDepot/releases/tag/v0.4.0): packages for Renku OS (x86_64, arm64) and VitruvianOS 0.7 (amd64, arm64). New in 0.4.0: V\OS's own repository, the install log, and no more hung installs when Power Depot was started from a Terminal. The x86_64 package may also install on Haiku R1/beta6, but 0.4.0 isn't tested there.
 
 | Platform | State |
 |---|---|
-| Haiku R1/beta6, x86_64 | Not tested with 0.3.0 (an earlier 0.3.0 build passed the same checks as Renku there). Earlier versions also covered search, filters and opening an app |
-| Renku OS, x86_64 | 0.3.0 tested in QEMU on Renku's x86_64 nightly: the catalog with HaikuDepotServer's data and the detail view, installing and uninstalling a Renku package, a test app installed and updated from a fake Forgejo server. Earlier versions also took over PowerUp's list and updated PowerUp from its GitHub release |
-| VitruvianOS 0.7, amd64 | Tested in QEMU on 0.7.0: the forge apps with their icons and README screenshots, installing PowerPaint from its GitHub release and uninstalling it (V\OS's password window), a test app installed and updated from a fake Forgejo server |
-| VitruvianOS 0.7, arm64 | Tested on emulated arm64 QEMU: install, launch, the forge apps with their versions, quit. Installs through the password window were tested on amd64 only |
-| Renku OS, arm64 | 0.3.0 tested on the Renku arm64 nightly in emulated QEMU: install, the catalog from Renku's repositories, installing and uninstalling a package, a test app installed and updated from a fake Forgejo server |
+| Haiku R1/beta6, x86_64 | Not tested with 0.4.0 or 0.3.0. Earlier versions passed the same checks as Renku there |
+| Renku OS, x86_64 | 0.4.0 tested in QEMU on Renku's x86_64 nightly: the catalog with HaikuDepotServer's data, installing and uninstalling 2048 from HaikuPorts, a test app installed and updated from a fake Forgejo server, and the log. The VM's IPv6 was worked around for a Renku bug (RenkuOS/Source#1594) that stops pkgman from downloading from HaikuPorts |
+| Renku OS, arm64 | 0.4.0 tested on the Renku arm64 nightly in emulated QEMU (see the release notes for what ran) |
+| VitruvianOS 0.7, amd64 | 0.4.0 tested in QEMU on a fresh 0.7.0 install: V\OS's repository with the Store's icons, installing and uninstalling BeOhms from it (V\OS's password window), a test app installed and updated from a fake Forgejo server, and the log |
+| VitruvianOS 0.7, arm64 | 0.4.0 tested on a 0.7.0 install in emulated arm64 QEMU (see the release notes for what ran) |
 
 ## Licence
 
