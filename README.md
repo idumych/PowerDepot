@@ -42,7 +42,8 @@ from those releases.
   `https://github.com/idumych/PowerVM`, with File ▸ Add app from a forge…, or search
   GitHub, GitLab and Codeberg for apps made for Haiku and Renku with File ▸ Find apps
   on forges…. Power Depot reads the project's latest release, picks the `.hpkg` for
-  this computer's architecture and installs it. The author's Renku apps (the Power
+  this computer's architecture and installs it, together with any other package in
+  the same release that it needs (xine's `xine_lib`). The author's Renku apps (the Power
   apps, plus Envoi, Basilisk, VLC Reborn, xine, Gobe Productive, Folio, Sheath, BeSame,
   be-ivpn, Testomatic and Awase) are listed from the start, together under
   Show ▸ Power apps; one you remove stays removed.

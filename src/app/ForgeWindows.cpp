@@ -57,6 +57,7 @@ struct ReleaseCard {
 			release.assetUrl = message->GetString("url", "");
 			release.size = message->GetInt64("size", 0);
 			SplitPackageFile(release.assetName, release.package, release.version);
+			ReadReleaseOthers(*message, release);
 		}
 		std::map<std::string, Installed> packages = InstalledPackages();
 		auto found = packages.find(Name());

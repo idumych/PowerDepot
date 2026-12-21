@@ -82,13 +82,19 @@ void SearchThread(BMessenger target, int32 generation, SearchRequest request);
 // "Nothing to do.") or "error".
 void PlanThread(BMessenger target, BMessage run);
 
-// Downloads a forge release's package (MSG_PROGRESS with "key" and "bytes"), then
-// answers like PlanThread with "argv" {"install", file} and "file" added to run, or
-// MSG_INSTALLED ("key", "error") when the download failed. The window installs the
-// file with PkgmanThread, which deletes it.
+// Adds release.others and othersRead to message ("other", "otherUrl", "otherSize",
+// "othersRead"), and reads them back, for the messages a release travels in.
+void AddReleaseOthers(BMessage& message, const Release& release);
+void ReadReleaseOthers(const BMessage& message, Release& release);
+
+// Downloads a forge release's package (MSG_PROGRESS with "key" and "bytes"), and the
+// release's other packages it needs (NeededPackages: xine's xine_lib), then answers
+// like PlanThread with "argv" {"install", file…} and a "file" for each added to run,
+// or MSG_INSTALLED ("key", "error") when a download failed. The window installs the
+// files with PkgmanThread, which deletes them.
 void ForgeInstallThread(BMessenger target, BMessage run, Release release);
 
 // Runs pkgman (argv without "pkgman") for keys: MSG_PKGMAN_DONE with every "key" and
-// "error" when it failed; then deletes removeFile, if any. One pkgman at a time.
+// "error" when it failed; then deletes removeFiles. One pkgman at a time.
 void PkgmanThread(BMessenger target, std::vector<std::string> argv,
-	std::vector<std::string> keys, std::string removeFile = "");
+	std::vector<std::string> keys, std::vector<std::string> removeFiles = {});

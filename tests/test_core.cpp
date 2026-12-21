@@ -174,9 +174,64 @@ TestRelease()
 		"browser_download_url": "https://example.org/p-1-1-x86_64.hpkg"}]})";
 	CHECK(ReadRelease(Source::GitHub, file, "x86_64", r, e) && r.page.empty());
 
+	// the release's other packages, for a package that needs one (xine needs xine_lib)
+	const char* xine = R"({"tag_name": "v0.1.0", "assets": [
+		{"name": "SHA256SUMS", "browser_download_url": "https://x/SHA256SUMS", "size": 289},
+		{"name": "xine-0.1.0-1-x86_64.hpkg", "browser_download_url": "https://x/xine", "size": 364991},
+		{"name": "xine_lib-1.2.13-1-x86_64.hpkg", "browser_download_url": "https://x/lib", "size": 2636843},
+		{"name": "xine_lib_devel-1.2.13-1-x86_64.hpkg", "browser_download_url": "https://x/devel"},
+		{"name": "xine_skins-1-1-any.hpkg", "browser_download_url": "http://x/skins"},
+		{"name": "other-1-1-arm64.hpkg", "browser_download_url": "https://x/arm"}]})";
+	CHECK(ReadRelease(Source::GitHub, xine, "x86_64", r, e, "xine-haiku"));
+	CHECK(r.package == "xine" && r.othersRead);
+	CHECK(r.others.size() == 1 && r.others[0].name == "xine_lib-1.2.13-1-x86_64.hpkg"
+		&& r.others[0].url == "https://x/lib" && r.others[0].size == 2636843);
+	CHECK(ReadRelease(Source::GitHub, xine, "x86_64", r, e, "xine-haiku", true));
+	CHECK(r.others.size() == 2 && r.others[1].name == "xine_skins-1-1-any.hpkg");
+	CHECK(OtherAssets({"a-1-1-x86_64.hpkg", "a-1-1-any.hpkg", "b-1-1-any.hpkg"}, "x86_64", 0)
+		== std::vector<int>{2});
+	CHECK(OtherAssets({"a_1-1_amd64.deb", "a-dev_1-1_amd64.deb", "liba1_1-1_amd64.deb"},
+		"amd64", 0) == std::vector<int>{2});
+
 	CHECK(ProjectPackageName("power-theme") == "powertheme");
 	CHECK(ProjectPackageName("PowerVM") == "powervm");
 	CHECK(ProjectPackageName("hello_world") == "hello_world");
+}
+
+
+static void
+TestNeededPackages()
+{
+	CHECK(ResolvableName("lib:libxine>=2") == "lib:libxine");
+	CHECK(ResolvableName(" libfoo (>= 1.2) ") == "libfoo");
+	CHECK(ResolvableName("lib:libxine = 2.11.0 (compatible >= 2)") == "lib:libxine");
+	CHECK(ResolvableName("haiku") == "haiku");
+	CHECK(SplitRelations("a (>= 1), b | c ,, ") == (std::vector<std::string>{"a (>= 1)", "b | c"}));
+	CHECK(SplitRelations("").empty());
+
+	// xine's release: the app, its library, and a plugin pack nothing needs
+	PackageNeeds app = { "xine", {"xine = 0.1.0", "app:xine = 0.1.0", "cmd:xine"},
+		{"haiku>=r1~beta6", "lib:libxine>=2"} };
+	PackageNeeds lib = { "xine_lib", {"xine_lib = 1.2.13", "lib:libxine = 2.11.0 (compatible >= 2)"},
+		{"haiku>=r1~beta6", "lib:libavcodec>=60"} };
+	PackageNeeds plugins = { "xine_plugins", {"xine_plugins = 1"}, {"lib:libxine>=2"} };
+	CHECK(NeededPackages(app, {plugins, lib}) == std::vector<size_t>{1});
+	CHECK(NeededPackages(app, {plugins}).empty());
+	CHECK(NeededPackages(lib, {app, plugins}).empty());
+	// what a chosen one needs in turn, whatever the order
+	PackageNeeds data = { "xine_data", {}, {} };
+	PackageNeeds lib2 = lib;
+	lib2.depends.push_back("xine_data");
+	CHECK(NeededPackages(app, {data, lib2}) == (std::vector<size_t>{1, 0}));
+	// Debian: by package name or Provides, with alternatives
+	PackageNeeds deb = { "xine", {}, {"libc6 (>= 2.36)", "libxine2 (>= 1.2) | libxine-any"} };
+	PackageNeeds debLib = { "libxine2", {}, {"libc6"} };
+	PackageNeeds debAlt = { "xine-lib-haiku", {"libxine-any"}, {} };
+	CHECK(NeededPackages(deb, {debLib}) == std::vector<size_t>{0});
+	CHECK(NeededPackages(deb, {debAlt, debLib}) == std::vector<size_t>{0});
+	// a package that provides what it needs itself needs nothing
+	PackageNeeds self = { "a", {"lib:liba"}, {"lib:liba>=1"} };
+	CHECK(NeededPackages(self, {lib}).empty());
 }
 
 
@@ -1338,6 +1393,7 @@ main()
 	TestParseSource();
 	TestAssets();
 	TestRelease();
+	TestNeededPackages();
 	TestRun();
 	TestPkgmanPlan();
 	TestAptPlan();

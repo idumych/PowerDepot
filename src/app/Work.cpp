@@ -7,6 +7,9 @@
 
 #include <Bitmap.h>
 #include <Message.h>
+#ifndef APP_VOS
+#include <package/PackageInfo.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -509,9 +512,9 @@ CheckThread(BMessenger target, std::string address, Source source, Release known
 	// GitLab has no such redirect
 	bool unchanged = !known.tag.empty() && !known.assetUrl.empty()
 		&& source.kind != Source::GitLab && LatestTag(source) == known.tag;
-	// a release remembered without its date (before Power Depot kept it) is asked
-	// for once more, and stays as it was when the API refuses
-	if (unchanged && known.date != 0)
+	// a release remembered without its date or its other packages (before Power
+	// Depot kept them) is asked for once more, and stays as it was when the API refuses
+	if (unchanged && known.date != 0 && known.othersRead)
 		release = known;
 	else {
 		int code = Fetch(source.ApiUrl(), "60", output, error);
@@ -536,6 +539,7 @@ CheckThread(BMessenger target, std::string address, Source source, Release known
 		reply.AddString("url", release.assetUrl.c_str());
 		reply.AddInt64("size", release.size);
 		reply.AddInt64("date", release.date);
+		AddReleaseOthers(reply, release);
 	} else
 		reply.AddString("error", error.c_str());
 	target.SendMessage(&reply);
@@ -654,6 +658,118 @@ PlanThread(BMessenger target, BMessage run)
 
 
 void
+AddReleaseOthers(BMessage& message, const Release& release)
+{
+	for (const ReleaseAsset& other : release.others) {
+		message.AddString("other", other.name.c_str());
+		message.AddString("otherUrl", other.url.c_str());
+		message.AddInt64("otherSize", other.size);
+	}
+	message.AddBool("othersRead", release.othersRead);
+}
+
+
+void
+ReadReleaseOthers(const BMessage& message, Release& release)
+{
+	release.others.clear();
+	const char* name;
+	const char* url;
+	for (int32 i = 0; message.FindString("other", i, &name) == B_OK
+			&& message.FindString("otherUrl", i, &url) == B_OK; i++) {
+		// from the settings file too: checked again as they name a file
+		if (SafeFileName(name))
+			release.others.push_back({ name, url, message.GetInt64("otherSize", i, 0) });
+	}
+	release.othersRead = message.GetBool("othersRead", false);
+}
+
+
+// What a package file names (see PackageNeeds); false when it can't be read.
+static bool
+ReadPackageNeeds(const std::string& file, PackageNeeds& needs)
+{
+	needs = PackageNeeds();
+#ifdef APP_VOS
+	std::string output;
+	if (Run({ "dpkg-deb", "--show", "--showformat",
+			"${Package}\n${Depends}, ${Pre-Depends}\n${Provides}\n", file }, output) != 0)
+		return false;
+	std::vector<std::string> lines;
+	std::istringstream stream(output);
+	for (std::string line; std::getline(stream, line);)
+		lines.push_back(line);
+	if (lines.empty() || lines[0].empty())
+		return false;
+	needs.name = lines[0];
+	if (lines.size() > 1)
+		needs.depends = SplitRelations(lines[1]);
+	if (lines.size() > 2)
+		needs.provides = SplitRelations(lines[2]);
+#else
+	BPackageKit::BPackageInfo info;
+	{
+		std::lock_guard<std::mutex> reading(PackageReadLock());
+		if (info.ReadFromPackageFile(file.c_str()) != B_OK)
+			return false;
+	}
+	needs.name = info.Name().String();
+	const auto& provides = info.ProvidesList();
+	for (int32 i = 0; i < provides.CountItems(); i++)
+		needs.provides.push_back(provides.ItemAt(i)->Name().String());
+	const auto& requires_ = info.RequiresList();
+	for (int32 i = 0; i < requires_.CountItems(); i++)
+		needs.depends.push_back(requires_.ItemAt(i)->Name().String());
+#endif
+	return true;
+}
+
+
+// Downloads release.others next to files[0] (the package, downloaded) and adds the
+// ones it needs to files, deleting the rest. False when one couldn't be downloaded.
+static bool
+AddNeededPackages(BMessenger target, const Release& release, std::vector<std::string>& files)
+{
+	PackageNeeds package;
+	if (!ReadPackageNeeds(files[0], package))
+		return true;	// pkgman says what's wrong with it when it plans
+	std::string dir = std::string(CacheDirectory().Path());
+	std::vector<PackageNeeds> others;
+	std::vector<std::string> otherFiles;
+	bool ok = true;
+	for (const ReleaseAsset& other : release.others) {
+		if (!SafeFileName(other.name))
+			continue;
+		std::string file = dir + "/" + other.name, output;
+		Log(target, "Downloading " + other.url + "\n");
+		if (Run(Curl(other.url, { "-fsSL", "--max-time", "600", "--max-filesize", "1G",
+				"-A", kUserAgent, "-o", file }), output) != 0) {
+			Log(target, "The download failed.\n");
+			unlink(file.c_str());
+			ok = false;
+			break;
+		}
+		PackageNeeds needs;
+		if (!ReadPackageNeeds(file, needs)) {
+			unlink(file.c_str());
+			continue;
+		}
+		others.push_back(needs);
+		otherFiles.push_back(file);
+	}
+	std::vector<size_t> needed = ok ? NeededPackages(package, others) : std::vector<size_t>();
+	for (size_t i = 0; i < otherFiles.size(); i++) {
+		if (std::find(needed.begin(), needed.end(), i) != needed.end()) {
+			Log(target, package.name + " needs " + others[i].name + ", from the same release.\n");
+			files.push_back(otherFiles[i]);
+		} else
+			unlink(otherFiles[i].c_str());
+	}
+	return ok;
+}
+
+
+void
 ForgeInstallThread(BMessenger target, BMessage run, Release release)
 {
 	std::string key = run.GetString("key", "");
@@ -692,8 +808,12 @@ ForgeInstallThread(BMessenger target, BMessage run, Release release)
 	}
 
 	Log(target, status == 0 ? "Downloaded.\n" : "The download failed.\n");
+	std::vector<std::string> files = { file };
+	if (status == 0 && !release.others.empty())
+		status = AddNeededPackages(target, release, files) ? 0 : 1;
 	if (status != 0) {
-		unlink(file.c_str());
+		for (const std::string& f : files)
+			unlink(f.c_str());
 		BMessage reply(MSG_INSTALLED);
 		reply.AddString("key", key.c_str());
 		reply.AddString("error", "The download failed.");
@@ -701,15 +821,17 @@ ForgeInstallThread(BMessenger target, BMessage run, Release release)
 		return;
 	}
 	run.AddString("argv", "install");
-	run.AddString("argv", file.c_str());
-	run.AddString("file", file.c_str());
+	for (const std::string& f : files) {
+		run.AddString("argv", f.c_str());
+		run.AddString("file", f.c_str());
+	}
 	PlanThread(target, run);
 }
 
 
 void
 PkgmanThread(BMessenger target, std::vector<std::string> argv, std::vector<std::string> keys,
-	std::string removeFile)
+	std::vector<std::string> removeFiles)
 {
 	std::string output;
 	BMessage reply(MSG_PKGMAN_DONE);
@@ -726,7 +848,7 @@ PkgmanThread(BMessenger target, std::vector<std::string> argv, std::vector<std::
 			reply.AddString("error", PkgmanReason(output).c_str());
 #endif
 	}
-	if (!removeFile.empty())
-		unlink(removeFile.c_str());
+	for (const std::string& file : removeFiles)
+		unlink(file.c_str());
 	target.SendMessage(&reply);
 }

@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 
 
 static bool
@@ -180,6 +181,26 @@ Simple(const std::string& name)
 }
 
 
+// 1 when name is a package to install for arch, 2 when it's one for any architecture,
+// 0 when it's neither (or a _devel, _debuginfo… package); package gets its name.
+static int
+InstallableKind(const std::string& n, const std::string& arch, std::string& package)
+{
+	std::string version;
+	if (!SafeFileName(n) || !SplitPackageFile(n, package, version))
+		return 0;
+	if (EndsWith(package, "_devel") || EndsWith(package, "_debuginfo")
+		|| EndsWith(package, "_source") || EndsWith(package, "-dev")
+		|| EndsWith(package, "-dbg") || EndsWith(package, "-dbgsym"))
+		return 0;
+	if (EndsWith(n, "-" + arch + ".hpkg") || EndsWith(n, "_" + arch + ".deb"))
+		return 1;
+	if (EndsWith(n, "-any.hpkg") || EndsWith(n, "_all.deb"))
+		return 2;
+	return 0;
+}
+
+
 int
 PickAsset(const std::vector<std::string>& names, const std::string& arch,
 	const std::string& project)
@@ -187,19 +208,13 @@ PickAsset(const std::vector<std::string>& names, const std::string& arch,
 	const std::string wanted = Simple(project);
 	int forArch = -1, namedForArch = -1, any = -1, namedAny = -1;
 	for (size_t i = 0; i < names.size(); i++) {
-		const std::string& n = names[i];
-		std::string package, version;
-		if (!SafeFileName(n) || !SplitPackageFile(n, package, version))
-			continue;
-		if (EndsWith(package, "_devel") || EndsWith(package, "_debuginfo")
-			|| EndsWith(package, "_source") || EndsWith(package, "-dev")
-			|| EndsWith(package, "-dbg") || EndsWith(package, "-dbgsym"))
-			continue;
+		std::string package;
+		int kind = InstallableKind(names[i], arch, package);
 		const bool named = !wanted.empty() && Simple(package) == wanted;
-		if (EndsWith(n, "-" + arch + ".hpkg") || EndsWith(n, "_" + arch + ".deb")) {
+		if (kind == 1) {
 			if (forArch < 0) forArch = i;
 			if (named && namedForArch < 0) namedForArch = i;
-		} else if (EndsWith(n, "-any.hpkg") || EndsWith(n, "_all.deb")) {
+		} else if (kind == 2) {
 			if (any < 0) any = i;
 			if (named && namedAny < 0) namedAny = i;
 		}
@@ -207,6 +222,115 @@ PickAsset(const std::vector<std::string>& names, const std::string& arch,
 	if (namedForArch >= 0) return namedForArch;
 	if (forArch >= 0) return forArch;
 	return namedAny >= 0 ? namedAny : any;
+}
+
+
+std::vector<int>
+OtherAssets(const std::vector<std::string>& names, const std::string& arch, int chosen)
+{
+	std::vector<int> others;
+	std::string chosenPackage, package;
+	if (chosen >= 0 && chosen < (int)names.size())
+		InstallableKind(names[chosen], arch, chosenPackage);
+	for (size_t i = 0; i < names.size(); i++) {
+		// the chosen package's other copy (its -any build beside the arch's) isn't one
+		if ((int)i != chosen && InstallableKind(names[i], arch, package) != 0
+			&& package != chosenPackage)
+			others.push_back(i);
+	}
+	return others;
+}
+
+
+static std::string
+TrimSpaces(const std::string& text)
+{
+	size_t first = text.find_first_not_of(" \t\n");
+	if (first == std::string::npos)
+		return "";
+	return text.substr(first, text.find_last_not_of(" \t\n") - first + 1);
+}
+
+
+std::string
+ResolvableName(const std::string& text)
+{
+	std::string name = TrimSpaces(text);
+	return TrimSpaces(name.substr(0, name.find_first_of(" \t<>=(")));
+}
+
+
+std::vector<std::string>
+SplitRelations(const std::string& field)
+{
+	std::vector<std::string> entries;
+	size_t start = 0;
+	while (start <= field.size()) {
+		size_t comma = field.find(',', start);
+		std::string entry = TrimSpaces(field.substr(start,
+			comma == std::string::npos ? std::string::npos : comma - start));
+		if (!entry.empty())
+			entries.push_back(entry);
+		if (comma == std::string::npos)
+			break;
+		start = comma + 1;
+	}
+	return entries;
+}
+
+
+std::vector<size_t>
+NeededPackages(const PackageNeeds& package, const std::vector<PackageNeeds>& others)
+{
+	std::set<std::string> provided;
+	std::vector<std::string> pending;
+	std::vector<size_t> chosen;
+	auto add = [&](const PackageNeeds& p) {
+		provided.insert(ResolvableName(p.name));
+		for (const std::string& provide : p.provides)
+			provided.insert(ResolvableName(provide));
+		pending.insert(pending.end(), p.depends.begin(), p.depends.end());
+	};
+	add(package);
+	// a requirement left unmet can be met by a package chosen later: look again
+	// until a pass chooses nothing
+	for (bool changed = true; changed;) {
+		changed = false;
+		std::vector<std::string> requirements;
+		requirements.swap(pending);
+		for (const std::string& requirement : requirements) {
+			std::vector<std::string> alternatives;
+			size_t start = 0;
+			for (size_t bar; (bar = requirement.find('|', start)) != std::string::npos;
+					start = bar + 1)
+				alternatives.push_back(ResolvableName(requirement.substr(start, bar - start)));
+			alternatives.push_back(ResolvableName(requirement.substr(start)));
+			bool met = false;
+			for (const std::string& name : alternatives)
+				met = met || (!name.empty() && provided.count(name) > 0);
+			if (met)
+				continue;
+			for (size_t i = 0; i < others.size() && !met; i++) {
+				if (std::find(chosen.begin(), chosen.end(), i) != chosen.end())
+					continue;
+				std::set<std::string> offers = { ResolvableName(others[i].name) };
+				for (const std::string& provide : others[i].provides)
+					offers.insert(ResolvableName(provide));
+				for (const std::string& name : alternatives)
+					met = met || (!name.empty() && offers.count(name) > 0);
+				if (met) {
+					chosen.push_back(i);
+					add(others[i]);
+					changed = true;
+				}
+			}
+			if (!met)
+				pending.push_back(requirement);
+		}
+		if (!changed)
+			pending.clear();
+	}
+	return chosen;
 }
 
 
@@ -273,6 +397,13 @@ ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
 	r.assetUrl = url;
 	r.size = sizes[i];
 	r.date = ParseIsoTime(json[kind == Source::GitLab ? "released_at" : "published_at"].str);
+	// the same rules for their addresses, but one that breaks them is just left out
+	for (int other : OtherAssets(names, arch, i)) {
+		const std::string& address = urls[other];
+		if (StartsWith(address, "https://") || (allowHttp && StartsWith(address, "http://")))
+			r.others.push_back({ names[other], address, sizes[other] });
+	}
+	r.othersRead = true;
 	SplitPackageFile(r.assetName, r.package, r.version);
 	out = r;
 	return true;

@@ -236,6 +236,7 @@ ReleaseFrom(const BMessage& message)
 	release.size = message.GetInt64("size", 0);
 	release.date = message.GetInt64("date", 0);
 	SplitPackageFile(release.assetName, release.package, release.version);
+	ReadReleaseOthers(message, release);
 	return release;
 }
 
@@ -250,6 +251,7 @@ ReleaseMessage(const Release& release)
 	message.AddString("url", release.assetUrl.c_str());
 	message.AddInt64("size", release.size);
 	message.AddInt64("date", release.date);
+	AddReleaseOthers(message, release);
 	return message;
 }
 
@@ -1368,8 +1370,11 @@ MainWindow::ApplyPlan(const BMessage& plan)
 		action.text = text;
 		UpdateEntry(key);
 	}
-	std::thread(PkgmanThread, BMessenger(this), argv, keys,
-		std::string(plan.GetString("file", ""))).detach();
+	std::vector<std::string> files;
+	const char* file;
+	for (int32 i = 0; plan.FindString("file", i, &file) == B_OK; i++)
+		files.push_back(file);
+	std::thread(PkgmanThread, BMessenger(this), argv, keys, files).detach();
 }
 
 
@@ -1387,7 +1392,8 @@ MainWindow::PlanKeys(const BMessage& plan)
 void
 MainWindow::EndPlan(const BMessage& plan, const char* error)
 {
-	if (const char* file = plan.GetString("file", nullptr))
+	const char* file;
+	for (int32 i = 0; plan.FindString("file", i, &file) == B_OK; i++)
 		unlink(file);
 	for (const std::string& key : PlanKeys(plan)) {
 		if (error != nullptr) {

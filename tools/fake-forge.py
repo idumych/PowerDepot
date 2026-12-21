@@ -16,7 +16,7 @@ Asset URLs use the Host header the client sent. One line per request goes to std
 "METHOD PATH STATUS". Unknown repos and paths get 404. Python 3 stdlib only.
 
   python3 tools/fake-forge.py [--port 8765] [--bind 0.0.0.0] [--packages tests/fixture]
-                              [--repo test/hello] [--version 1.0.0] [--fail-api 403]
+                              [--repo test/hello] [--version 1.0.0] [--all] [--fail-api 403]
 
 --fail-api CODE answers every API request with CODE (a rate limit, say); the web
 redirect and the downloads still work.
@@ -50,6 +50,8 @@ def release(args):
     if not found:
         return None
     v = args.version or max(found, key=vkey)
+    if args.all:  # one release of every package, as xine's holds xine and xine_lib
+        return (v, sorted(f for files in found.values() for f in files))
     return (v, found[v]) if v in found else None
 
 
@@ -135,6 +137,8 @@ def main():
     p.add_argument("--packages", default=os.path.join(HERE, "..", "tests", "fixture"))
     p.add_argument("--repo", default="test/hello")
     p.add_argument("--version", help="serve this version instead of the highest")
+    p.add_argument("--all", action="store_true",
+                   help="put every package in the release, whatever its version (tagged --version)")
     p.add_argument("--fail-api", type=int, default=0, metavar="CODE",
                    help="answer every API request with this HTTP status")
     args = p.parse_args()
