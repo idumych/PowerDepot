@@ -50,6 +50,21 @@ select hello and click Update.
 PASS when: `ls /boot/system/packages | grep hello`, saved to `{p}-forge.txt`, shows
 `hello-1.0.1-1`, and the fixture log has a `GET` for `hello-1.0.1-1-*.hpkg`.
 
+### forge-companion
+Fixture: the release from `tests/fixture/make-hello-needs.sh hpkg <arch>` (`deb <arch>` on
+V\OS, built in the guest, which has `dpkg-deb`) in its own folder: hello 1.0.2, which needs a
+library only that release has (`hello_lib` / `libhello1`), the library, and a devel package
+nothing needs. After forge-update, stop the fake forge and start it on the same port with
+that folder as one release:
+
+    python3 tools/fake-forge.py --port 8765 --packages /tmp/pd-forge-needs --version 1.0.2 --all >> dist/V/evidence/{p}-fixture.log 2>&1 &
+
+Steps: File ▸ Check for updates; select hello (1.0.2 available) and click Update; confirm.
+PASS when: `ls /boot/system/packages | grep hello` (`dpkg-query -W hello libhello1
+libhello-dev` on V\OS), saved to `{p}-companion.txt`, shows hello 1.0.2 and the library
+1.0.0 installed and the devel package not; the fixture log has a `GET` for the library and
+none for the devel package; the log window says "hello needs …, from the same release."
+
 ## arm64 (Renku's arm64 nightly, emulated)
 
 The same plan. Checks that need HTTPS (catalog, install-repo, uninstall) may be

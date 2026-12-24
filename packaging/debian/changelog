@@ -1,3 +1,10 @@
+powerdepot (0.4.1-1) unstable; urgency=medium
+
+  * A forge app whose release also holds a package it needs (xine and
+    xine_lib) installs with that package; before, the install failed.
+
+ -- idumych <19998719+idumych@users.noreply.github.com>  Wed, 23 Dec 2026 12:00:00 +0000
+
 powerdepot (0.4.0-1) unstable; urgency=medium
 
   * Lists and installs the apps in VitruvianOS's own repository, with titles,
