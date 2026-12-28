@@ -12,6 +12,8 @@ from those releases.
 > for Renku OS (`pkgman install ./powerdepot-0.4.1-1-x86_64.hpkg`, or `-arm64.hpkg` on
 > arm64) and VitruvianOS 0.7
 > (`sudo apt install ./powerdepot_0.4.1-1_amd64.deb`, or `_arm64.deb`).
+>
+> On Renku OS, PowerDepot is also in [Spritz Depot](https://spritzdepot.desktoponfire.com/app/io.github.idumych.powerdepot), which installs it and follows new releases.
 
 ![Power Depot's window: apps from HaikuPorts and Spritz Depot with their icons, 0 A.D. selected, showing its rating, size, category and a screenshot](docs/screenshots/haiku-main-window.png)
 
