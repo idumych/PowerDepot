@@ -15,31 +15,10 @@
 
 #include "Common.h"
 
-// Installing one app that brings up to this many other packages along (libraries,
-// usually) goes ahead without asking, as in HaikuDepot.
-static const size_t kQuietExtras = 10;
-
-
 static bool
 Chosen(const std::vector<std::string>& chosen, const std::string& package)
 {
 	return std::find(chosen.begin(), chosen.end(), package) != chosen.end();
-}
-
-
-bool
-PlanNeedsConfirmation(const std::string& verb, const std::vector<PkgmanChange>& changes,
-	const std::vector<std::string>& chosen)
-{
-	if (verb == "uninstall")
-		return true;
-	size_t extras = 0;
-	for (const PkgmanChange& change : changes) {
-		if (change.kind == PkgmanChange::Uninstall)
-			return true;
-		extras += !Chosen(chosen, change.package);
-	}
-	return extras > kQuietExtras;
 }
 
 
@@ -112,7 +91,7 @@ public:
 		fList = new BTextView("changes");
 		fList->MakeEditable(false);
 		fList->SetStylable(true);
-		fList->SetWordWrap(false);
+		fList->SetWordWrap(true);	// a line wider than the window wraps, not clips
 		fList->SetInsets(6, 4, 6, 4);
 		rgb_color text = ui_color(B_DOCUMENT_TEXT_COLOR);
 		rgb_color bad = Readable(ui_color(B_FAILURE_COLOR), ui_color(B_DOCUMENT_BACKGROUND_COLOR));
@@ -140,7 +119,12 @@ public:
 		be_plain_font->GetHeight(&height);
 		float line = ceilf(height.ascent + height.descent + height.leading);
 		size_t lines = changes.size() + 4;
-		scroll->SetExplicitPreferredSize(BSize(Em(28),
+		// as wide as the longest line ("haiku  r1~beta5_hrev58000-1  →  …"), up to a limit
+		float widest = 0;
+		for (const PkgmanChange& change : changes)
+			widest = std::max(widest, be_plain_font->StringWidth(("    " + change.package + "  "
+				+ change.version + "  →  " + change.newVersion).c_str()));
+		scroll->SetExplicitPreferredSize(BSize(std::min(std::max(Em(28), widest + 30), Em(60)),
 			std::min<float>(lines, 18) * line + 10));
 		scroll->SetExplicitMinSize(BSize(Em(20), std::min<float>(lines, 6) * line + 10));
 

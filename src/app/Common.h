@@ -39,6 +39,7 @@ enum {
 	MSG_INSTALLED = 'insd',		// a forge install finished
 	MSG_PKGMAN_DONE = 'pkgd',	// a pkgman install or uninstall finished
 	MSG_PACKAGES = 'pkgs',		// the package kit's packages (PackageData*)
+	MSG_RELOADED = 'rlod',		// the installed packages again (PackageData*, "generation")
 	MSG_HDS = 'hdsd',			// HaikuDepotServer's data (HdsData*)
 	MSG_REFRESHED = 'rfsd',		// pkgman refresh finished
 	MSG_SCREENSHOT = 'shot',	// a screenshot is in the cache

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Spritz.h"
+#include "Text.h"
 
 #include "Json.h"
 #include "Source.h"
@@ -16,13 +17,6 @@ std::string
 SpritzListingUrl(const std::string& arch)
 {
 	return std::string(kSpritzBaseUrl) + "/repo/" + arch + "/current";
-}
-
-
-std::string
-SpritzRepoInfoUrl(const std::string& arch)
-{
-	return SpritzListingUrl(arch) + "/repo.info";
 }
 
 
@@ -47,22 +41,6 @@ SafeSpritzId(const std::string& id)
 		return false;
 	for (unsigned char c : id)
 		if (!isalnum(c) && c != '.' && c != '_' && c != '-')
-			return false;
-	return true;
-}
-
-
-bool
-SafeWebUrl(const std::string& url)
-{
-	if (url.size() > 2000)
-		return false;
-	size_t scheme = url.compare(0, 8, "https://") == 0 ? 8
-		: url.compare(0, 7, "http://") == 0 ? 7 : 0;
-	if (scheme == 0 || url.size() == scheme)
-		return false;
-	for (unsigned char c : url)
-		if (c <= ' ' || c == 0x7f || c == '"' || c == '\\')
 			return false;
 	return true;
 }
@@ -102,40 +80,6 @@ ReadSpritzListing(const std::string& html, std::map<std::string, std::string>& p
 }
 
 
-void
-ReadSpritzRepoInfo(const std::string& text, std::string& name, std::string& identifier)
-{
-	name.clear();
-	identifier.clear();
-	size_t start = 0;
-	while (start < text.size()) {
-		size_t end = text.find('\n', start);
-		if (end == std::string::npos)
-			end = text.size();
-		std::string line = text.substr(start, end - start);
-		start = end + 1;
-		size_t key = line.find_first_not_of(" \t");
-		if (key == std::string::npos)
-			continue;
-		size_t keyEnd = line.find_first_of(" \t", key);
-		if (keyEnd == std::string::npos)
-			continue;
-		std::string field = line.substr(key, keyEnd - key);
-		size_t value = line.find_first_not_of(" \t", keyEnd);
-		size_t valueEnd = line.find_last_not_of(" \t\r");
-		if (value == std::string::npos)
-			continue;
-		std::string v = line.substr(value, valueEnd + 1 - value);
-		if (v.size() >= 2 && v.front() == '"' && v.back() == '"')
-			v = v.substr(1, v.size() - 2);
-		if (field == "name")
-			name = v;
-		else if (field == "identifier")
-			identifier = v;
-	}
-}
-
-
 // text cut to at most max bytes, not inside a UTF-8 sequence
 static std::string
 Cut(const std::string& text, size_t max)
@@ -146,16 +90,6 @@ Cut(const std::string& text, size_t max)
 	while (end > 0 && ((unsigned char)text[end] & 0xc0) == 0x80)
 		end--;
 	return text.substr(0, end);
-}
-
-
-static std::string
-Trimmed(const std::string& text)
-{
-	size_t start = text.find_first_not_of(" \t\r\n");
-	if (start == std::string::npos)
-		return "";
-	return text.substr(start, text.find_last_not_of(" \t\r\n") + 1 - start);
 }
 
 
@@ -248,15 +182,12 @@ Letters(const std::string& text)
 }
 
 
+// By its name only: repo.info's name and identifier come from Spritz Depot's server,
+// which must not be able to claim another repository ("HaikuPorts") as its own
 static bool
-IsSpritzRepository(const PackageRecord& r, const SpritzCatalog& spritz)
+IsSpritzRepository(const PackageRecord& r)
 {
-	if (!spritz.repositoryIdentifier.empty()
-		&& r.repositoryIdentifier == spritz.repositoryIdentifier)
-		return true;
-	if (!spritz.repositoryName.empty() && r.repository == spritz.repositoryName)
-		return true;
-	return r.repository.compare(0, 12, "spritz-depot") == 0;
+	return StartsWith(r.repository, "spritz-depot");
 }
 
 
@@ -281,7 +212,7 @@ ApplySpritz(std::vector<Entry>& catalog, const SpritzCatalog& spritz,
 		return applied;
 	std::set<std::string> spritzRepositories;
 	for (const PackageRecord& r : repository)
-		if (!r.repository.empty() && IsSpritzRepository(r, spritz))
+		if (!r.repository.empty() && IsSpritzRepository(r))
 			spritzRepositories.insert(r.repository);
 
 	for (Entry& entry : catalog) {

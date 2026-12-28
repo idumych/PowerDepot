@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <set>
 
 
 const std::vector<std::string>&
@@ -74,11 +75,15 @@ AddressKey(const std::string& address)
 bool
 IsDefaultApp(const std::string& address)
 {
+	// parsed once: asked for every catalog entry
+	static const std::set<std::string> keys = [] {
+		std::set<std::string> k;
+		for (const std::string& app : DefaultApps())
+			k.insert(AddressKey(app));
+		return k;
+	}();
 	std::string key = AddressKey(address);
-	for (const std::string& app : DefaultApps())
-		if (!key.empty() && AddressKey(app) == key)
-			return true;
-	return false;
+	return !key.empty() && keys.count(key) > 0;
 }
 
 

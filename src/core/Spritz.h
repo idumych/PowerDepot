@@ -24,11 +24,11 @@
 #include <vector>
 
 #include "Catalog.h"
+#include "Text.h"		// SafeWebUrl, which Spritz Depot's data goes through
 
 extern const char* const kSpritzBaseUrl;	// "https://spritzdepot.desktoponfire.com"
 
 std::string SpritzListingUrl(const std::string& arch);
-std::string SpritzRepoInfoUrl(const std::string& arch);
 std::string SpritzCichetoUrl(const std::string& id);
 std::string SpritzIconUrl(const std::string& id);
 
@@ -36,17 +36,11 @@ std::string SpritzIconUrl(const std::string& id);
 // leading dot, no "..", at most 128 characters. Safe as a file name and in an address.
 bool SafeSpritzId(const std::string& id);
 
-// An http or https address without spaces, control characters, quotes or
-// backslashes, at most 2000 characters.
-bool SafeWebUrl(const std::string& url);
 
 // The repository page: the package name of each app it lists, by id ("powertheme" for
 // io.github.idumych.powertheme, from powertheme-1.3.4-1-x86_64.hpkg). Skips entries
 // whose id or file name isn't safe. False when it lists none.
 bool ReadSpritzListing(const std::string& html, std::map<std::string, std::string>& packageById);
-
-// repo.info's name and identifier ("" when missing).
-void ReadSpritzRepoInfo(const std::string& text, std::string& name, std::string& identifier);
 
 struct SpritzApp {
 	std::string id, name, summary, description;
@@ -75,13 +69,12 @@ bool LooksLikeBitmapImage(const std::string& data);
 
 struct SpritzCatalog {
 	std::map<std::string, SpritzApp> apps;	// by package name
-	std::string repositoryName, repositoryIdentifier;	// from repo.info, may be ""
 };
 
 // Applies Spritz Depot's data to the repository packages it is about, after
 // MergeCatalog (before MergeForgeApps, which sorts):
 // - a package that comes from Spritz Depot's repository (entry.source is a repository
-//   whose identifier or name is spritz's, or whose name starts with "spritz-depot")
+//   whose name starts with "spritz-depot", as Spritz Depot's repo.info names it)
 //   takes Spritz's title, summary, screenshots and categories, and its description
 //   unless the package's is longer (white space aside), over HaikuDepotServer's (whose data is by name only, so it
 //   may be another project's) and the package kit's;

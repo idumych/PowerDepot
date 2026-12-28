@@ -7,8 +7,13 @@
 
 #include <Bitmap.h>
 #include <Message.h>
+#include <TranslationUtils.h>
+#include <View.h>
 #ifndef APP_VOS
 #include <package/PackageInfo.h>
+#include <package/PackageInfoSet.h>
+#include <package/PackageResolvable.h>
+#include <package/PackageRoster.h>
 #endif
 
 #include <algorithm>
@@ -20,8 +25,11 @@
 #include <functional>
 #include <thread>
 #include <ctype.h>
+#include <dirent.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -71,10 +79,7 @@ Host(const std::string& url)
 }
 
 
-// curl's command line for url: no globbing ("-g": [] and {} in an address from the
-// network stay as they are), and an https address only goes to https addresses,
-// redirects included. options go before the address.
-static std::vector<std::string>
+std::vector<std::string>
 Curl(const std::string& url, std::vector<std::string> options)
 {
 	std::vector<std::string> argv = { "curl", "-g" };
@@ -89,8 +94,9 @@ Curl(const std::string& url, std::vector<std::string> options)
 int
 Fetch(const std::string& url, const char* seconds, std::string& body, std::string& error)
 {
-	int status = Run(Curl(url, { "-sSL", "--max-time", seconds, "-A", kUserAgent,
-		"-H", "Accept: application/json", "-w", "\n%{http_code}" }), body);
+	// API answers are small: a cap keeps a bad server from filling memory
+	int status = Run(Curl(url, { "-sSL", "--max-time", seconds, "--max-filesize", "8M",
+		"-A", kUserAgent, "-H", "Accept: application/json", "-w", "\n%{http_code}" }), body);
 	if (status == -1) {
 		error = "curl is missing (pkgman install curl).";
 		return 0;
@@ -379,11 +385,16 @@ PackagesThread(BMessenger target, bool refresh, bool hds)
 	}
 
 	PackageData* data = new PackageData;
-	ReadRepositories(data->repository, data->repositories, data->uncached, data->error);
-	ReadInstalled(data->installed, data->installedFiles);
+	{
+		// big lists are built here: not while a package is read (see PackageReadLock)
+		std::lock_guard<std::mutex> heavy(PackageReadLock());
+		ReadRepositories(data->repository, data->repositories, data->uncached, data->error);
+		ReadInstalled(data->installed, data->installedFiles);
+	}
 	std::vector<Repository> repositories = data->repositories;
 	BMessage message(MSG_PACKAGES);
 	message.AddPointer("data", data);
+	message.AddBool("refreshed", refresh);	// the refresh is over once this is shown
 	if (target.SendMessage(&message) != B_OK) {
 		delete data;
 		return;
@@ -453,6 +464,53 @@ StopPackageApps()
 }
 
 
+// A screenshot from file scaled to fit width x height, or nullptr when it can't be read
+// or is bigger than 4096 x 4096 (a tiny PNG can claim a gigabyte's worth).
+static BBitmap*
+ReadScreenshot(const std::string& file, int width, int height)
+{
+	const uint32 kMaxSide = 4096;
+	unsigned char header[24];
+	FILE* in = fopen(file.c_str(), "rb");
+	if (in == nullptr)
+		return nullptr;
+	size_t got = fread(header, 1, sizeof(header), in);
+	fclose(in);
+	auto big = [](const unsigned char* p) {
+		return ((uint32)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]) > kMaxSide;
+	};
+	// a PNG's size is in its header: checked before decoding it
+	if (got == sizeof(header) && memcmp(header, "\x89PNG", 4) == 0
+		&& (big(header + 16) || big(header + 20)))
+		return nullptr;
+	BBitmap* bitmap = BTranslationUtils::GetBitmap(file.c_str());
+	if (bitmap == nullptr)
+		return nullptr;
+	BRect b = bitmap->Bounds();
+	if (b.Width() + 1 > kMaxSide || b.Height() + 1 > kMaxSide) {
+		delete bitmap;
+		return nullptr;
+	}
+	float scale = std::min(1.0f, std::min(width / (b.Width() + 1), height / (b.Height() + 1)));
+	if (scale == 1.0f)
+		return bitmap;
+	float w = std::max(1.0f, roundf((b.Width() + 1) * scale));
+	float h = std::max(1.0f, roundf((b.Height() + 1) * scale));
+	BBitmap* scaled = new BBitmap(BRect(0, 0, w - 1, h - 1), B_RGBA32, true);
+	BView* view = new BView(scaled->Bounds(), "scale", 0, 0);
+	scaled->AddChild(view);
+	scaled->Lock();
+	memset(scaled->Bits(), 0, scaled->BitsLength());
+	view->SetDrawingMode(B_OP_ALPHA);
+	view->SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_COMPOSITE);
+	view->DrawBitmap(bitmap, bitmap->Bounds(), scaled->Bounds(), B_FILTER_BITMAP_BILINEAR);
+	view->Sync();
+	scaled->Unlock();
+	delete bitmap;
+	return scaled;
+}
+
+
 void
 ScreenshotThread(BMessenger target, std::string code, int width, int height)
 {
@@ -475,26 +533,32 @@ ScreenshotThread(BMessenger target, std::string code, int width, int height)
 	struct stat st;
 	std::string error = "Not a web address.";
 	if (stat(file.c_str(), &st) == 0
-		|| (!url.empty() && Download(url, file, "60", error, "20M")))
-		reply.AddString("path", file.c_str());
-	else
-		reply.AddString("error", error.c_str());
+		|| (!url.empty() && Download(url, file, "60", error, "20M"))) {
+		BBitmap* shot = ReadScreenshot(file, width, height);
+		reply.AddPointer("bitmap", shot);
+		if (target.SendMessage(&reply) != B_OK)
+			delete shot;
+		return;
+	}
+	reply.AddString("error", error.c_str());
 	target.SendMessage(&reply);
 }
 
 
 // ── Forges ──
 
-// The latest release's tag from the redirect of …/releases/latest (not followed),
-// or "" when there's none or the forge didn't answer.
-static std::string
-LatestTag(const Source& source)
+std::string
+LatestTag(const Source& source, bool* reached)
 {
+	if (reached != nullptr)
+		*reached = false;
 	std::string output;
 	if (Run(Curl(LatestReleasePageUrl(source), { "-sS", "-o", "/dev/null", "--max-time",
 			"20", "-A", kUserAgent, "-w", "%{http_code} %{redirect_url}" }), output) != 0)
 		return "";
 	int code = atoi(output.c_str());
+	if (reached != nullptr)
+		*reached = (code >= 300 && code < 400) || code == 404;
 	size_t space = output.find(' ');
 	if (code < 300 || code >= 400 || space == std::string::npos)
 		return "";
@@ -502,8 +566,46 @@ LatestTag(const Source& source)
 }
 
 
-void
-CheckThread(BMessenger target, std::string address, Source source, Release known)
+// For the forge windows' cards: adds "installed" (the installed version of release's
+// package) and "icon" (a BBitmap* at iconSize) to reply, when it's installed.
+static void
+AddInstalled(BMessage& reply, const Source& source, const Release& release, float iconSize)
+{
+	std::string package, version;
+	if (!SplitPackageFile(release.assetName, package, version) || package.empty())
+		package = ProjectPackageName(source.Name());
+	Installed installed;
+	{
+		// the big map is built and freed here: not while a package is read (see
+		// PackageReadLock); ReadPackageApp takes that lock itself
+		std::lock_guard<std::mutex> heavy(PackageReadLock());
+		std::map<std::string, Installed> packages = InstalledPackages();
+		auto found = packages.find(package);
+		if (found == packages.end())
+			return;
+		installed = found->second;
+	}
+	reply.AddString("installed", installed.version.c_str());
+	{
+		// counted as a reader: StopPackageApps() waits for it
+		std::lock_guard<std::mutex> lock(sReadersLock);
+		if (sStopReading)
+			return;
+		sReaders++;
+	}
+	PackageApp app = ReadPackageApp(installed, iconSize, iconSize);
+	delete app.smallIcon;
+	if (app.icon != nullptr)
+		reply.AddPointer("icon", app.icon);
+	std::lock_guard<std::mutex> lock(sReadersLock);
+	sReaders--;
+	sReadersDone.notify_all();
+}
+
+
+static void
+Check(BMessenger target, const std::string& address, const Source& source,
+	const Release& known, float iconSize)
 {
 	BMessage reply(MSG_CHECKED);
 	reply.AddString("address", address.c_str());
@@ -542,7 +644,27 @@ CheckThread(BMessenger target, std::string address, Source source, Release known
 		AddReleaseOthers(reply, release);
 	} else
 		reply.AddString("error", error.c_str());
-	target.SendMessage(&reply);
+	if (iconSize > 0)
+		AddInstalled(reply, source, error.empty() ? release : Release(), iconSize);
+	if (target.SendMessage(&reply) != B_OK) {
+		BBitmap* icon = nullptr;
+		if (reply.FindPointer("icon", (void**)&icon) == B_OK)
+			delete icon;
+	}
+}
+
+
+void
+CheckThread(BMessenger target, std::string address, Source source, Release known)
+{
+	Check(target, address, source, known, 0);
+}
+
+
+void
+CheckInstalledThread(BMessenger target, std::string address, Source source, float iconSize)
+{
+	Check(target, address, source, Release(), iconSize);
 }
 
 
@@ -564,8 +686,6 @@ SearchThread(BMessenger target, int32 generation, SearchRequest request)
 	if (!error.empty())
 		reply.AddString("error", error.c_str());
 	for (const Project& p : projects) {
-		if (!ForHaikuOrRenku(p))
-			continue;	// filtered here: fewer to send
 		BMessage found;
 		found.AddString("address", p.source.WebUrl().c_str());
 		found.AddString("description", p.description.c_str());
@@ -599,7 +719,10 @@ AptCommand(std::vector<std::string> argv, bool simulate)
 	else if (remove)
 		command = { "pkexec", "/usr/libexec/vos-apt-helper", "remove" };
 	else if (argv[0].find('/') != std::string::npos)
-		command = { "pkexec", "/usr/bin/apt-get", "install", "-y", "--" };
+		// dpkg can't ask about a changed config file here (no terminal): keep it
+		command = { "pkexec", "/usr/bin/apt-get", "install", "-y",
+			"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold",
+			"--" };
 	else
 		command = { "pkexec", "/usr/libexec/vos-apt-helper", "install" };
 	command.insert(command.end(), argv.begin(), argv.end());
@@ -693,7 +816,7 @@ ReadPackageNeeds(const std::string& file, PackageNeeds& needs)
 #ifdef APP_VOS
 	std::string output;
 	if (Run({ "dpkg-deb", "--show", "--showformat",
-			"${Package}\n${Depends}, ${Pre-Depends}\n${Provides}\n", file }, output) != 0)
+			"${Package}\n${Depends}, ${Pre-Depends}\n${Provides}\n${Version}\n", file }, output) != 0)
 		return false;
 	std::vector<std::string> lines;
 	std::istringstream stream(output);
@@ -706,6 +829,8 @@ ReadPackageNeeds(const std::string& file, PackageNeeds& needs)
 		needs.depends = SplitRelations(lines[1]);
 	if (lines.size() > 2)
 		needs.provides = SplitRelations(lines[2]);
+	if (lines.size() > 3)
+		needs.version = lines[3];
 #else
 	BPackageKit::BPackageInfo info;
 	{
@@ -714,6 +839,7 @@ ReadPackageNeeds(const std::string& file, PackageNeeds& needs)
 			return false;
 	}
 	needs.name = info.Name().String();
+	needs.version = info.Version().ToString().String();
 	const auto& provides = info.ProvidesList();
 	for (int32 i = 0; i < provides.CountItems(); i++)
 		needs.provides.push_back(provides.ItemAt(i)->Name().String());
@@ -725,15 +851,95 @@ ReadPackageNeeds(const std::string& file, PackageNeeds& needs)
 }
 
 
-// Downloads release.others next to files[0] (the package, downloaded) and adds the
-// ones it needs to files, deleting the rest. False when one couldn't be downloaded.
-static bool
-AddNeededPackages(BMessenger target, const Release& release, std::vector<std::string>& files)
+// The names and provides of the installed packages, as ReadPackageNeeds reads them.
+static std::vector<std::string>
+InstalledProvides()
 {
-	PackageNeeds package;
-	if (!ReadPackageNeeds(files[0], package))
-		return true;	// pkgman says what's wrong with it when it plans
-	std::string dir = std::string(CacheDirectory().Path());
+	std::vector<std::string> provides;
+#ifdef APP_VOS
+	std::string output;
+	if (Run({ "dpkg-query", "-W", "-f", "${db:Status-Status}\t${Package}\t${Provides}\n" },
+			output) != 0)
+		return provides;
+	std::istringstream stream(output);
+	for (std::string line; std::getline(stream, line);) {
+		size_t tab = line.find('\t'), tab2 = line.find('\t', tab + 1);
+		// removed packages whose files are left are listed too
+		if (tab == std::string::npos || tab2 == std::string::npos
+			|| line.compare(0, tab, "installed") != 0)
+			continue;
+		provides.push_back(line.substr(tab + 1, tab2 - tab - 1));
+		for (const std::string& p : SplitRelations(line.substr(tab2 + 1)))
+			provides.push_back(p);
+	}
+#else
+	std::lock_guard<std::mutex> reading(PackageReadLock());
+	BPackageKit::BPackageRoster roster;
+	for (BPackageKit::BPackageInstallationLocation location : {
+			BPackageKit::B_PACKAGE_INSTALLATION_LOCATION_SYSTEM,
+			BPackageKit::B_PACKAGE_INSTALLATION_LOCATION_HOME }) {
+		BPackageKit::BPackageInfoSet packages;
+		if (roster.GetActivePackages(location, packages) != B_OK)
+			continue;
+		BPackageKit::BPackageInfoSet::Iterator it = packages.GetIterator();
+		while (const BPackageKit::BPackageInfo* info = it.Next()) {
+			provides.push_back(info->Name().String());
+			const auto& list = info->ProvidesList();
+			for (int32 i = 0; i < list.CountItems(); i++)
+				provides.push_back(list.ItemAt(i)->Name().String());
+		}
+	}
+#endif
+	return provides;
+}
+
+
+// Where forge installs download to: emptied at launch (EmptyInstallDirectory), so a
+// download cut short by quitting doesn't stay.
+static std::string
+InstallDirectory()
+{
+	std::string dir = std::string(CacheDirectory().Path()) + "/install";
+	mkdir(dir.c_str(), 0755);
+	return dir;
+}
+
+
+void
+EmptyInstallDirectory()
+{
+	// only what's an hour old: a pkgman left running by "Quit anyway" may still read the rest
+	std::string dir = InstallDirectory();
+	time_t old = time(NULL) - 3600;
+	if (DIR* list = opendir(dir.c_str())) {
+		while (dirent* entry = readdir(list)) {
+			std::string file = dir + "/" + entry->d_name;
+			struct stat st;
+			if (lstat(file.c_str(), &st) == 0 && !S_ISDIR(st.st_mode) && st.st_mtime < old)
+				unlink(file.c_str());
+		}
+		closedir(list);
+	}
+}
+
+
+// Downloads release.others next to files[0] (the package, downloaded, which names
+// package) and adds the ones it needs to files, deleting the rest. False when one
+// couldn't be downloaded.
+static bool
+AddNeededPackages(BMessenger target, const Release& release, const PackageNeeds& package,
+	std::vector<std::string>& files)
+{
+	// each other can be 1 GB: too many or too large aren't downloaded on a guess
+	long long listed = 0;
+	for (const ReleaseAsset& other : release.others)
+		listed += other.size;
+	if (release.others.size() > 8 || listed > 200LL * 1024 * 1024) {
+		Log(target, "Not downloading the release's " + std::to_string(release.others.size())
+			+ " other packages: too many/too large; pkgman will say if one is needed.\n");
+		return true;
+	}
+	std::string dir = InstallDirectory();
 	std::vector<PackageNeeds> others;
 	std::vector<std::string> otherFiles;
 	bool ok = true;
@@ -757,9 +963,30 @@ AddNeededPackages(BMessenger target, const Release& release, std::vector<std::st
 		others.push_back(needs);
 		otherFiles.push_back(file);
 	}
-	std::vector<size_t> needed = ok ? NeededPackages(package, others) : std::vector<size_t>();
+	// installed names and versions, read once (see PackageReadLock)
+	std::vector<std::string> installedNames;
+	std::map<std::string, std::string> installedVersions;
+	{
+		std::lock_guard<std::mutex> heavy(PackageReadLock());
+		for (const auto& entry : InstalledPackages()) {
+			installedNames.push_back(entry.first);
+			installedVersions[entry.first] = entry.second.version;
+		}
+	}
+	// what the system has already isn't installed again from the release …
+	std::vector<size_t> needed = ok
+		? NeededPackages(package, others, InstalledProvides(), installedNames)
+		: std::vector<size_t>();
+	// … nor older than the installed package by its name: no downgrade
 	for (size_t i = 0; i < otherFiles.size(); i++) {
-		if (std::find(needed.begin(), needed.end(), i) != needed.end()) {
+		bool isNeeded = std::find(needed.begin(), needed.end(), i) != needed.end();
+		auto installed = installedVersions.find(others[i].name);
+		if (isNeeded && installed != installedVersions.end() && !others[i].version.empty()
+			&& CompareVersions(installed->second, others[i].version) > 0) {
+			Log(target, "Keeping " + others[i].name + " " + installed->second
+				+ ": the release's " + others[i].version + " is older.\n");
+			unlink(otherFiles[i].c_str());
+		} else if (isNeeded) {
 			Log(target, package.name + " needs " + others[i].name + ", from the same release.\n");
 			files.push_back(otherFiles[i]);
 		} else
@@ -775,7 +1002,7 @@ ForgeInstallThread(BMessenger target, BMessage run, Release release)
 	std::string key = run.GetString("key", "");
 
 	// assetName passed SafeFileName in PickAsset
-	std::string file = std::string(CacheDirectory().Path()) + "/" + release.assetName;
+	std::string file = InstallDirectory() + "/" + release.assetName;
 
 	// download in a second thread, reporting the file's size as it grows
 	std::string output;
@@ -783,8 +1010,9 @@ ForgeInstallThread(BMessenger target, BMessage run, Release release)
 	std::atomic<bool> done{false};
 	Log(target, "\nDownloading " + release.assetUrl + "\n");
 	std::thread download([&] {
-		// the package ForgeMediaThread read the icon from, if it kept it
-		status = TakeForgePackage(release, file) ? 0
+		// the package ForgeMediaThread read the icon from, if it kept it (a forge
+		// app's key is its address)
+		status = TakeForgePackage(key, release, file) ? 0
 			: Run(Curl(release.assetUrl, { "-fsSL", "--max-time", "600",
 				"--max-filesize", "1G", "-A", kUserAgent, "-o", file }), output);
 		done = true;
@@ -809,18 +1037,34 @@ ForgeInstallThread(BMessenger target, BMessage run, Release release)
 
 	Log(target, status == 0 ? "Downloaded.\n" : "The download failed.\n");
 	std::vector<std::string> files = { file };
-	if (status == 0 && !release.others.empty())
-		status = AddNeededPackages(target, release, files) ? 0 : 1;
+	std::string error = "The download failed.";
+	// the name comes from the file's name: a package that is really another one
+	// (the system's, say) would replace it without a word
+	PackageNeeds package;
+	if (status == 0 && ReadPackageNeeds(file, package)) {
+		if (package.name != release.package) {
+			error = "The release's package is " + package.name + ", not "
+				+ release.package + ": not installed.";
+			Log(target, error + "\n");
+			status = 1;
+		} else if (!release.others.empty())
+			status = AddNeededPackages(target, release, package, files) ? 0 : 1;
+	}	// unreadable: pkgman says what's wrong with it when it plans
 	if (status != 0) {
 		for (const std::string& f : files)
 			unlink(f.c_str());
 		BMessage reply(MSG_INSTALLED);
 		reply.AddString("key", key.c_str());
-		reply.AddString("error", "The download failed.");
+		reply.AddString("error", error.c_str());
 		target.SendMessage(&reply);
 		return;
 	}
 	run.AddString("argv", "install");
+#ifndef APP_VOS
+	// the installed copy is in ~/config/packages: update it there
+	if (run.GetBool("home", false))
+		run.AddString("argv", "-H");
+#endif
 	for (const std::string& f : files) {
 		run.AddString("argv", f.c_str());
 		run.AddString("file", f.c_str());
@@ -840,7 +1084,13 @@ PkgmanThread(BMessenger target, std::vector<std::string> argv, std::vector<std::
 	{
 		std::lock_guard<std::mutex> lock(sPkgmanLock);
 #ifdef APP_VOS
-		if (RunLogged(target, AptCommand(argv, false), output) != 0)
+		int status = RunLogged(target, AptCommand(argv, false), output);
+		// 126 with pkexec's dismissal: the password window was closed, a cancel; a
+		// helper's own 126 still shows its error
+		bool dismissed = status == 126
+			&& (output.find("Request dismissed") != std::string::npos
+				|| output.find("Not authorized") != std::string::npos);
+		if (status != 0 && !dismissed)
 			reply.AddString("error", AptReason(output).c_str());
 #else
 		argv.insert(argv.begin(), "pkgman");

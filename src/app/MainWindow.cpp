@@ -12,6 +12,7 @@
 #include <ControlLook.h>
 #include <DateFormat.h>
 #include <File.h>
+#include <FindDirectory.h>
 #include <Invoker.h>
 #include <LayoutBuilder.h>
 #include <MenuBar.h>
@@ -30,6 +31,10 @@
 #include <thread>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "ColumnList.h"
@@ -40,6 +45,7 @@
 #include "ForgeWindows.h"
 #include "LogWindow.h"
 #include "PlanWindow.h"
+#include "Run.h"
 #include "SpritzLatest.h"
 #include "SpritzLatestWork.h"
 #include "Work.h"
@@ -51,6 +57,17 @@ enum {
 
 enum { kIconColumn, kNameColumn, kSummaryColumn, kInstalledColumn, kAvailableColumn,
 	kStatusColumn, kSourceColumn, kRelevanceColumn, kDateColumn, kAuthorColumn };
+
+
+// A column by its field: ColumnAt() counts them as shown, which the user can reorder
+static BColumn*
+ColumnFor(BColumnListView* list, int32 field)
+{
+	for (int32 i = 0; BColumn* column = list->ColumnAt(i); i++)
+		if (column->LogicalFieldNum() == field)
+			return column;
+	return nullptr;
+}
 	// Date and Author last: saved column states know the columns by number
 
 // in the order the Status column sorts them: updates first
@@ -214,6 +231,45 @@ private:
 };
 
 
+// Written at each refresh that worked: pkgman rewrites a repository's cache only
+// when the repository changed, so the cache's own time can't say when it was asked.
+static std::string
+RefreshedStamp()
+{
+	BPath path = CacheDirectory();
+	return path.Path() != nullptr ? std::string(path.Path()) + "/refreshed" : "";
+}
+
+
+#ifndef APP_VOS
+// Whether the repositories were last asked a day ago or more (or never): what is new
+// in them, a system update among it, shows only after a refresh.
+static bool
+RepositoriesStale()
+{
+	BPath path;
+	if (find_directory(B_SYSTEM_CACHE_DIRECTORY, &path) != B_OK)
+		return false;
+	std::string folder = std::string(path.Path()) + "/package-repositories";
+	DIR* dir = opendir(folder.c_str());
+	if (dir == nullptr)
+		return true;
+	time_t newest = 0;
+	struct stat stamp;
+	if (stat(RefreshedStamp().c_str(), &stamp) == 0)
+		newest = stamp.st_mtime;
+	while (dirent* item = readdir(dir)) {
+		struct stat st;
+		if (item->d_name[0] != '.'
+			&& stat((folder + "/" + item->d_name).c_str(), &st) == 0)
+			newest = std::max(newest, st.st_mtime);
+	}
+	closedir(dir);
+	return time(nullptr) - newest > 24 * 60 * 60;
+}
+#endif
+
+
 static const struct { ::Show show; const char* label; } kShows[] = {
 	{ ::Show::Featured, "Featured" },
 	{ ::Show::PowerApps, "Power apps" },
@@ -336,11 +392,11 @@ MainWindow::MainWindow()
 	fList->AddColumn(new BIntegerColumn("Relevance", Em(5), Em(3), Em(8), B_ALIGN_RIGHT),
 		kRelevanceColumn);
 	// only once it's in the list: SetVisible() before AddColumn() doesn't hide it
-	fList->ColumnAt(kRelevanceColumn)->SetVisible(false);
+	ColumnFor(fList, kRelevanceColumn)->SetVisible(false);
 	fList->AddColumn(new DateColumn("Date", Em(6)), kDateColumn);
 	fList->AddColumn(new BStringColumn("Author", Em(9), Em(3), Em(25), B_TRUNCATE_END),
 		kAuthorColumn);
-	fList->SetSortColumn(fList->ColumnAt(kNameColumn), false, true);
+	fList->SetSortColumn(ColumnFor(fList, kNameColumn), false, true);
 	fList->SetSelectionMessage(new BMessage(MSG_SELECTED));
 	fList->SetInvocationMessage(new BMessage(MSG_INVOKE));
 
@@ -395,6 +451,16 @@ MainWindow::MainWindow()
 	}
 	std::thread(PackagesThread, BMessenger(this), false, true).detach();
 #ifndef APP_VOS
+	// as SoftwareUpdater does: a system update since the last refresh shows, in a
+	// second list once refreshed, the cached one first (on V\OS a refresh asks for
+	// the password: the system's updater does it)
+	if (RepositoriesStale()) {
+		fRefreshing = true;
+		// HaikuDepotServer again too: a repository the cached list lacked has data then
+		std::thread(PackagesThread, BMessenger(this), true, true).detach();
+	}
+#endif
+#ifndef APP_VOS
 	// Spritz Depot has Haiku's packages only
 	std::thread(SpritzThread, BMessenger(this)).detach();
 #endif
@@ -418,6 +484,18 @@ MainWindow::~MainWindow()
 bool
 MainWindow::QuitRequested()
 {
+	for (const auto& action : fActions) {
+		if (!action.second.busy)
+			continue;
+		BAlert* alert = new BAlert("Quit", "Packages are still being installed, updated "
+			"or uninstalled. If you quit now, downloads stop and those changes may not "
+			"be made.", "Quit anyway", "Don't quit", nullptr, B_WIDTH_AS_USUAL,
+			B_WARNING_ALERT);
+		alert->SetShortcut(1, B_ESCAPE);
+		if (alert->Go() != 0)
+			return false;
+		break;
+	}
 	SaveSettings();
 	StopPackageApps();
 	StopForgeMedia();
@@ -473,7 +551,7 @@ MainWindow::LoadSettings()
 	if (settings.FindMessage("columns", &columns) == B_OK) {
 		fList->LoadState(&columns);
 		// a saved state may show it
-		fList->ColumnAt(kRelevanceColumn)->SetVisible(false);
+		ColumnFor(fList, kRelevanceColumn)->SetVisible(false);
 	}
 	float weight;
 	for (int32 i = 0; i < 2; i++)
@@ -739,11 +817,11 @@ MainWindow::UpdateSearchSort()
 	if (searching) {
 		fUserColumns.MakeEmpty();
 		fList->SaveState(&fUserColumns);
-		fList->SetSortColumn(fList->ColumnAt(kRelevanceColumn), false, true);
-		fList->SetSortColumn(fList->ColumnAt(kNameColumn), true, true);
+		fList->SetSortColumn(ColumnFor(fList, kRelevanceColumn), false, true);
+		fList->SetSortColumn(ColumnFor(fList, kNameColumn), true, true);
 	} else {
 		fList->LoadState(&fUserColumns);
-		fList->ColumnAt(kRelevanceColumn)->SetVisible(false);
+		ColumnFor(fList, kRelevanceColumn)->SetVisible(false);
 	}
 }
 
@@ -751,12 +829,74 @@ MainWindow::UpdateSearchSort()
 void
 MainWindow::UpdateEntry(const std::string& key)
 {
+	SyncEntryRow(key);
+	UpdateHeader();
+	UpdateDetail();
+}
+
+
+// Only the row: for many keys at once, followed by one UpdateHeader() and
+// UpdateDetail() (each goes through the whole catalog)
+void
+MainWindow::SyncEntryRow(const std::string& key)
+{
 	const Entry* entry = Find(key);
 	auto row = fRows.find(key);
 	if (entry != nullptr && row != fRows.end() && SyncRow(row->second, *entry))
 		fList->UpdateRow(row->second);
+}
+
+
+void
+MainWindow::Begin(const std::string& key, const char* verb, const char* text)
+{
+	Action& action = fActions[key];
+	action = Action();
+	action.busy = true;
+	action.verb = verb;
+	action.text = text;
+	SyncEntryRow(key);
+}
+
+
+/*!	Ends the actions of keys: with error (when not empty) shown on their rows, else
+	forgotten. Then, once nothing is busy, the restart a system update asked for.
+*/
+void
+MainWindow::Finish(const std::vector<std::string>& keys, const char* error)
+{
+	int32 generation = ReloadInstalled();
+	for (const std::string& key : keys) {
+		Action& action = fActions[key];
+		if (error != nullptr && *error != '\0') {
+			action = Action();
+			action.error = error;
+			fFinishing.erase(key);
+		} else {
+			// busy until the reload shows the change: no Install button meanwhile
+			action.busy = true;
+			action.bytes = -1;
+			action.text = "Finishing" B_UTF8_ELLIPSIS;
+			fFinishing[key] = generation;
+		}
+		SyncEntryRow(key);
+	}
 	UpdateHeader();
 	UpdateDetail();
+	MaybeAskRestart();
+}
+
+
+void
+MainWindow::MaybeAskRestart()
+{
+	if (!fRestartPending)
+		return;
+	for (const auto& action : fActions)
+		if (action.second.busy)
+			return;
+	fRestartPending = false;
+	AskRestart();
 }
 
 
@@ -797,11 +937,20 @@ MainWindow::UpdateCategoryMenu()
 void
 MainWindow::UpdateHeader()
 {
-	int updates = 0, busy = 0, apps = 0;
+	int updates = 0, busy = 0, apps = 0, system = 0;
+#ifdef APP_VOS
+	int others = 0;
+#endif
 	const Entry* busyEntry = nullptr;
 	for (const Entry& entry : fCatalog) {
 		if (AppUpdate(entry))
 			updates++;
+		system += SystemUpdate(entry);
+#ifdef APP_VOS
+		// by kind: a busy app or one whose check failed isn't a system package
+		others += entry.UpdateAvailable() && entry.kind != Entry::ForgeApp && !entry.desktop
+			&& fLatestRepositoryVersions.count(entry.name) == 0;
+#endif
 		if (Busy(entry)) {
 			busy++;
 			busyEntry = &entry;
@@ -817,10 +966,14 @@ MainWindow::UpdateHeader()
 			busyEntry->title.c_str());
 	} else if (busy > 1)
 		title.SetToFormat("Working on %d packages" B_UTF8_ELLIPSIS, busy);
+	else if (updates == 0 && system > 0)
+		title = "System update available";
 	else if (updates == 0)
 		title = "Everything is up to date";
 	else if (updates == 1)
-		title = "1 update available";
+		title = system > 0 ? "1 update and a system update available" : "1 update available";
+	else if (system > 0)
+		title.SetToFormat("%d updates and a system update available", updates);
 	else
 		title.SetToFormat("%d updates available", updates);
 	fTitle->SetText(title);
@@ -839,8 +992,20 @@ MainWindow::UpdateHeader()
 	};
 	if (fRefreshing)
 		add("refreshing repositories" B_UTF8_ELLIPSIS);
+	if (!fRefreshError.empty())
+		add(fRefreshError);
+	if (system == 0 && fSystemKeys.empty())
+		fSystemNote.clear();	// updated another way since: nothing left to say
+	if (!fSystemNote.empty())
+		add(fSystemNote);
 	if (!fPackagesError.empty())
 		add(fPackagesError);
+#ifdef APP_VOS
+	// the system's updater updates them, not Update all
+	if (fPackagesLoaded && others > 0)
+		add(Thousands(others) + (others == 1 ? " system package" : " system packages")
+			+ " can be updated with the system's updater");
+#endif
 	if (fHdsLoading) {
 #ifdef APP_VOS
 		add("loading the Store's app data" B_UTF8_ELLIPSIS);
@@ -852,8 +1017,8 @@ MainWindow::UpdateHeader()
 		add(fHdsError);
 	fSubtitle->SetText(subtitle.c_str());
 
-	fUpdateAllButton->SetEnabled(updates > 0);
-	fUpdateAllItem->SetEnabled(updates > 0);
+	fUpdateAllButton->SetEnabled(updates + system > 0);
+	fUpdateAllItem->SetEnabled(updates + system > 0);
 	fRefreshItem->SetEnabled(!fRefreshing);
 }
 
@@ -895,6 +1060,7 @@ MainWindow::UpdateDetail()
 		state.canUninstall = !Busy(*entry) && !entry->installed.empty();
 		const AppInfo* app = App(*entry);
 		state.canOpen = !Busy(*entry) && app != nullptr && !app->app.name.empty();
+		state.canOpenPage = !PageUrl(*entry).empty();
 		for (const std::string& code : entry->categories) {
 			for (const HdsCategory& category : fCategories) {
 				if (category.code == code) {
@@ -914,17 +1080,50 @@ MainWindow::UpdateDetail()
 	fInstallItem->SetEnabled(state.canInstall);
 	fUninstallItem->SetEnabled(state.canUninstall);
 	fOpenAppItem->SetEnabled(state.canOpen);
-	fOpenPageItem->SetEnabled(entry != nullptr);
+	fOpenPageItem->SetEnabled(state.canOpenPage);
 	fRemoveItem->SetEnabled(entry != nullptr && entry->kind == Entry::ForgeApp
 		&& !Busy(*entry));
 }
 
 
-void
+/*!	Reads the installed packages again in another thread, under PackageReadLock
+	(Packages.h): MSG_RELOADED. Returns the reload's generation (see fFinishing).
+*/
+int32
 MainWindow::ReloadInstalled()
 {
-	ReadInstalled(fInstalledRecords, fInstalled);
-	Merge();
+	int32 generation = ++fReloadGeneration;
+	BMessenger target(this);
+	std::thread([target, generation] {
+		PackageData* data = new PackageData;
+		{
+			std::lock_guard<std::mutex> heavy(PackageReadLock());
+			ReadInstalled(data->installed, data->installedFiles);
+		}
+		BMessage message(MSG_RELOADED);
+		message.AddPointer("data", data);
+		message.AddInt32("generation", generation);
+		if (target.SendMessage(&message) != B_OK) {
+			std::lock_guard<std::mutex> heavy(PackageReadLock());
+			delete data;
+		}
+	}).detach();
+	return generation;
+}
+
+
+// The old lists freed in another thread, under PackageReadLock (Packages.h)
+void
+MainWindow::SwapInstalled(PackageData& data)
+{
+	auto* old = new std::pair<std::vector<PackageRecord>, std::map<std::string, Installed>>(
+		std::move(fInstalledRecords), std::move(fInstalled));
+	fInstalledRecords = std::move(data.installed);
+	fInstalled = std::move(data.installedFiles);
+	std::thread([old] {
+		std::lock_guard<std::mutex> heavy(PackageReadLock());
+		delete old;
+	}).detach();
 }
 
 
@@ -991,15 +1190,47 @@ MainWindow::Busy(const Entry& entry) const
 }
 
 
-/*!	An update the header, Update all and the notification count: apps only.
-	System packages (haiku, gcc, libraries) are SoftwareUpdater's job, as in
-	HaikuDepot; Show ▸ Updates still lists them, to update one by one.
+/*!	An update the header counts as an app's. The rest (haiku, compilers, libraries)
+	is a system update: Update all brings it too on Haiku and Renku, as
+	SoftwareUpdater does; on V\OS it stays with the system's own updater.
 */
 bool
 MainWindow::AppUpdate(const Entry& entry) const
 {
+	// a newer forge release of a Spritz Depot package is installed like an app's,
+	// whether or not it is one (UpdateAll): pkgman update can't get it
 	return entry.UpdateAvailable() && CanInstall(entry)
-		&& (entry.kind == Entry::ForgeApp || entry.desktop);
+		&& (entry.kind == Entry::ForgeApp || entry.desktop
+			|| fLatestRepositoryVersions.count(entry.name) > 0 || InHome(entry));
+}
+
+
+bool
+MainWindow::InHome(const Entry& entry) const
+{
+#ifdef APP_VOS
+	return false;
+#else
+	auto installed = fInstalled.find(entry.name);
+	BPath home;
+	return installed != fInstalled.end()
+		&& find_directory(B_USER_CONFIG_DIRECTORY, &home) == B_OK
+		&& installed->second.root == home;
+#endif
+}
+
+
+bool
+MainWindow::SystemUpdate(const Entry& entry) const
+{
+#ifdef APP_VOS
+	return false;
+#else
+	// "pkgman update" without names leaves home's packages alone
+	return entry.UpdateAvailable() && entry.kind != Entry::ForgeApp && !entry.desktop
+		&& fLatestRepositoryVersions.count(entry.name) == 0 && !InHome(entry)
+		&& CanInstall(entry);
+#endif
 }
 
 
@@ -1073,7 +1304,7 @@ MainWindow::StatusText(const Entry& entry, int& kind) const
 		return "Update available";
 	}
 	if (entry.kind == Entry::ForgeApp && !entry.available.empty()
-		&& CompareVersions(entry.installed, entry.available) > 0) {
+		&& CompareReleaseVersion(entry.installed, entry.available) > 0) {
 		kind = NewerStatus;
 		return "Newer than the latest release";
 	}
@@ -1245,10 +1476,9 @@ MainWindow::Install(const Entry& entry)
 	run.AddString("key", key.c_str());
 	run.AddString("name", entry.name.c_str());
 	run.AddString("title", entry.title.c_str());
+	run.AddBool("home", update && InHome(entry));	// pkgman -H (Work.h)
+	Begin(key, update ? "Updating" : "Installing", "");
 	Action& action = fActions[key];
-	action = Action();
-	action.busy = true;
-	action.verb = update ? "Updating" : "Installing";
 	fNotices.erase(key);
 	auto repositoryVersion = fLatestRepositoryVersions.find(entry.name);
 	const SpritzApp* spritzApp = fSpritz.Find(entry.name);
@@ -1273,6 +1503,8 @@ MainWindow::Install(const Entry& entry)
 	} else {
 		// "pkgman install" leaves an installed package as it is: an update is "update"
 		run.AddString("argv", update ? "update" : "install");
+		if (run.GetBool("home"))
+			run.AddString("argv", "-H");	// pkgman: the system's otherwise
 		run.AddString("argv", entry.name.c_str());
 		action.text = "Preparing" B_UTF8_ELLIPSIS;
 		std::thread(PlanThread, BMessenger(this), run).detach();
@@ -1292,15 +1524,13 @@ MainWindow::Uninstall(const Entry& entry)
 	BMessage run;
 	run.AddString("verb", "uninstall");
 	run.AddString("argv", "uninstall");
+	if (InHome(entry))
+		run.AddString("argv", "-H");
 	run.AddString("argv", entry.name.c_str());
 	run.AddString("key", key.c_str());
 	run.AddString("name", entry.name.c_str());
 	run.AddString("title", entry.title.c_str());
-	Action& action = fActions[key];
-	action = Action();
-	action.busy = true;
-	action.verb = "Uninstalling";
-	action.text = "Preparing" B_UTF8_ELLIPSIS;
+	Begin(key, "Uninstalling", "Preparing" B_UTF8_ELLIPSIS);
 	std::thread(PlanThread, BMessenger(this), run).detach();
 	UpdateEntry(key);
 }
@@ -1310,12 +1540,18 @@ void
 MainWindow::UpdateAll()
 {
 	std::vector<const Entry*> forge, packages;
+	bool system = false;
 	for (const Entry& entry : fCatalog) {
+		if (SystemUpdate(entry)) {
+			system = true;
+			packages.push_back(&entry);
+		}
 		if (!AppUpdate(entry))
 			continue;
 		// a Spritz Depot app with a newer release than its repository too: alone
+		// … and an app installed in home, which needs pkgman's -H
 		(entry.kind == Entry::ForgeApp || fLatestRepositoryVersions.count(entry.name) > 0
-			? forge : packages).push_back(&entry);
+			|| InHome(entry) ? forge : packages).push_back(&entry);
 	}
 	for (const Entry* entry : forge)
 		Install(*entry);
@@ -1325,20 +1561,22 @@ MainWindow::UpdateAll()
 	BMessage run;
 	run.AddString("verb", "update");
 	run.AddString("argv", "update");
+	// no names: every package, as SoftwareUpdater does; always shown before it's done
+	run.AddBool("system", system);
 	for (const Entry* entry : packages) {
 		std::string key = Key(*entry);
-		run.AddString("argv", entry->name.c_str());
+		if (!system)
+			run.AddString("argv", entry->name.c_str());
 		run.AddString("key", key.c_str());
 		run.AddString("name", entry->name.c_str());
-		Action& action = fActions[key];
-		action = Action();
-		action.busy = true;
-		action.verb = "Updating";
-		action.text = "Preparing" B_UTF8_ELLIPSIS;
-		UpdateEntry(key);
+		Begin(key, "Updating", "Preparing" B_UTF8_ELLIPSIS);
 	}
+	UpdateHeader();
+	UpdateDetail();
 	BString title;
-	if (packages.size() == 1)
+	if (system)
+		title = "the system";
+	else if (packages.size() == 1)
 		title = packages[0]->title.c_str();
 	else
 		title.SetToFormat("%d apps", (int)packages.size());
@@ -1362,14 +1600,33 @@ MainWindow::ApplyPlan(const BMessage& plan)
 	std::string verb = plan.GetString("verb", "install");
 	const char* text = verb == "uninstall" ? "Uninstalling" B_UTF8_ELLIPSIS
 		: verb == "update" ? "Updating" B_UTF8_ELLIPSIS : "Installing" B_UTF8_ELLIPSIS;
+#ifndef APP_VOS
+	// the plan updates the haiku package (named or not: "pkgman update" takes all):
+	// its keys' end asks for a restart (MSG_PKGMAN_DONE)
+	const char* package;
+	for (int32 i = 0; plan.FindString("package", i, &package) == B_OK; i++) {
+		// haiku_x86: the 32-bit side of a "gcc2h" system
+		if (strcmp(package, "haiku") == 0 || strcmp(package, "haiku_x86") == 0) {
+			for (const std::string& key : PlanKeys(plan))
+				fRestartKeys.insert(key);
+			break;
+		}
+	}
+#endif
 	std::vector<std::string> keys = PlanKeys(plan);
+	if (plan.GetBool("system")) {
+		fSystemNote.clear();
+		fSystemKeys.insert(keys.begin(), keys.end());
+	}
 	for (const std::string& key : keys) {
 		Action& action = fActions[key];
 		action.busy = true;
 		action.bytes = -1;
 		action.text = text;
-		UpdateEntry(key);
+		SyncEntryRow(key);
 	}
+	UpdateHeader();
+	UpdateDetail();
 	std::vector<std::string> files;
 	const char* file;
 	for (int32 i = 0; plan.FindString("file", i, &file) == B_OK; i++)
@@ -1395,20 +1652,13 @@ MainWindow::EndPlan(const BMessage& plan, const char* error)
 	const char* file;
 	for (int32 i = 0; plan.FindString("file", i, &file) == B_OK; i++)
 		unlink(file);
-	for (const std::string& key : PlanKeys(plan)) {
-		if (error != nullptr) {
-			Action& action = fActions[key];
-			action = Action();
-			action.error = error;
-		} else
-			fActions.erase(key);
-	}
-	ReloadInstalled();
+	Finish(PlanKeys(plan), error);
 }
 
 
-void
-MainWindow::OpenPage(const Entry& entry)
+// The page "Project page" opens, or "" when the package has none.
+std::string
+MainWindow::PageUrl(const Entry& entry)
 {
 	if (entry.kind == Entry::ForgeApp) {
 		ForgeApp* app = FindForge(entry.address);
@@ -1417,17 +1667,30 @@ MainWindow::OpenPage(const Entry& entry)
 			// check in ReadRelease), else the project's
 			const std::string& page = app->release.page;
 			bool web = page.compare(0, 8, "https://") == 0 || page.compare(0, 7, "http://") == 0;
-			OpenUrl(web ? page : app->source.WebUrl());
-			return;
+			return web ? page : app->source.WebUrl();
 		}
 	}
-#ifdef APP_VOS
-	// an installed package: its homepage, if it names one
-	if (!entry.urls.empty())
-		OpenUrl(entry.urls[0]);
-#else
-	OpenUrl("https://depot.haiku-os.org/#!/pkg/" + entry.name);
+#ifndef APP_VOS
+	if (entry.hdsKnown)
+		return "https://depot.haiku-os.org/#!/pkg/" + entry.name;
 #endif
+	// HaikuDepotServer has no page for it (Spritz Depot's, a third party's): its own
+	if (const SpritzApp* app = fSpritz.Find(entry.name))
+		if (!app->homepage.empty() || !app->project.empty())
+			return !app->homepage.empty() ? app->homepage : app->project;
+	for (const std::string& url : entry.urls)
+		if (url.compare(0, 8, "https://") == 0 || url.compare(0, 7, "http://") == 0)
+			return url;
+	return "";
+}
+
+
+void
+MainWindow::OpenPage(const Entry& entry)
+{
+	std::string url = PageUrl(entry);
+	if (!url.empty())
+		OpenUrl(url);
 }
 
 
@@ -1451,6 +1714,22 @@ MainWindow::OpenApp(const Entry& entry)
 
 
 void
+MainWindow::AskRestart()
+{
+	BAlert* alert = new BAlert("Restart", "The system was updated. Restart the computer "
+		"to finish the update.", "Later", "Restart", nullptr, B_WIDTH_AS_USUAL,
+		B_INFO_ALERT);
+	alert->SetShortcut(0, B_ESCAPE);
+	// it can appear while the user types: Return mustn't restart the computer
+	alert->SetDefaultButton(alert->ButtonAt(0));
+	if (alert->Go() == 1) {
+		// asks the running apps to quit first, as the Deskbar's Restart does
+		std::thread([] { std::string output; Run({ "shutdown", "-r" }, output); }).detach();
+	}
+}
+
+
+void
 MainWindow::MaybeNotify()
 {
 	// which packages are apps comes from HaikuDepotServer: guessed from the names
@@ -1461,18 +1740,25 @@ MainWindow::MaybeNotify()
 	}
 	fNotified = true;
 	int updates = 0;
-	for (const Entry& entry : fCatalog)
+	bool system = false;
+	for (const Entry& entry : fCatalog) {
 		updates += AppUpdate(entry);
-	if (updates == 0)
+		system |= SystemUpdate(entry);
+	}
+	if (updates == 0 && !system)
 		return;
 	BNotification notification(B_INFORMATION_NOTIFICATION);
 	notification.SetGroup("Power Depot");
 	notification.SetTitle("Updates available");
 	BString content;
-	if (updates == 1)
-		content = "1 app can be updated.";
-	else
-		content.SetToFormat("%d apps can be updated.", updates);
+	if (updates == 0)
+		content = "A system update is available.";
+	else if (updates == 1)
+		content = system ? "1 app and the system can be updated." : "1 app can be updated.";
+	else {
+		content.SetToFormat(system ? "%d apps and the system can be updated."
+			: "%d apps can be updated.", updates);
+	}
 	notification.SetContent(content);
 	notification.Send();
 }
@@ -1505,8 +1791,17 @@ MainWindow::MessageReceived(BMessage* message)
 		{
 			// shortcut: the last 256 KB only, enough for a few installs
 			fLog += message->GetString("text", "");
-			if (fLog.size() > 256 * 1024)
-				fLog.erase(0, fLog.size() - 256 * 1024);
+			if (fLog.size() > 256 * 1024) {
+				size_t cut = fLog.find('\n', fLog.size() - 256 * 1024);
+				if (cut == std::string::npos) {
+					// one long line: not inside a UTF-8 character
+					cut = fLog.size() - 256 * 1024;
+					while (cut < fLog.size() && (fLog[cut] & 0xC0) == 0x80)
+						cut++;
+				} else
+					cut++;
+				fLog.erase(0, cut);
+			}
 			fLogWindow.SendMessage(message);
 			break;
 		}
@@ -1559,12 +1854,17 @@ MainWindow::MessageReceived(BMessage* message)
 
 		case MSG_PLAN:
 		{
+			bool system = message->GetBool("system");
 			if (const char* error = message->GetString("error", nullptr)) {
+				if (system)		// its rows are often hidden (Show ▸ Apps): the header says it
+					fSystemNote = std::string("The system update failed: ") + error;
 				EndPlan(*message, error);
 				break;
 			}
 			std::vector<PkgmanChange> changes = PlanChanges(*message);
 			if (changes.empty()) {
+				if (system)
+					fSystemNote = "pkgman found nothing to update";
 				EndPlan(*message, nullptr);		// "Nothing to do."
 				break;
 			}
@@ -1572,14 +1872,17 @@ MainWindow::MessageReceived(BMessage* message)
 			const char* name;
 			for (int32 i = 0; message->FindString("name", i, &name) == B_OK; i++)
 				names.push_back(name);
-			if (!PlanNeedsConfirmation(message->GetString("verb", ""), changes, names)) {
+			if (!message->GetBool("system")
+				&& !PlanNeedsConfirmation(message->GetString("verb", ""), changes, names)) {
 				ApplyPlan(*message);
 				break;
 			}
 			for (const std::string& key : PlanKeys(*message)) {
 				fActions[key].text = "Waiting for you" B_UTF8_ELLIPSIS;
-				UpdateEntry(key);
+				SyncEntryRow(key);
 			}
+			UpdateHeader();
+			UpdateDetail();
 			NewPlanWindow(this, *message)->Show();
 			break;
 		}
@@ -1706,10 +2009,17 @@ MainWindow::MessageReceived(BMessage* message)
 			PackageData* data = nullptr;
 			if (message->FindPointer("data", (void**)&data) != B_OK || data == nullptr)
 				break;
+			// the old lists are freed in another thread, under PackageReadLock (Packages.h)
+			auto* old = new std::vector<PackageRecord>(std::move(fRepository));
+			std::thread([old] {
+				std::lock_guard<std::mutex> heavy(PackageReadLock());
+				delete old;
+			}).detach();
 			fRepository = std::move(data->repository);
-			fInstalledRecords = std::move(data->installed);
-			fInstalled = std::move(data->installedFiles);
+			SwapInstalled(*data);
 			fPackagesError = data->error;
+			if (message->GetBool("refreshed"))
+				fRefreshing = false;
 			bool uncached = !data->uncached.empty();
 			delete data;
 			fPackagesLoaded = true;
@@ -1722,6 +2032,36 @@ MainWindow::MessageReceived(BMessage* message)
 			}
 			Merge();
 			MaybeNotify();
+			break;
+		}
+
+		case MSG_RELOADED:
+		{
+			PackageData* data = nullptr;
+			if (message->FindPointer("data", (void**)&data) != B_OK || data == nullptr)
+				break;
+			int32 generation = message->GetInt32("generation", 0);
+			if (generation < fShownGeneration) {
+				// an older reload that arrived late: a newer one is shown already
+				std::thread([data] {
+					std::lock_guard<std::mutex> heavy(PackageReadLock());
+					delete data;
+				}).detach();
+				break;
+			}
+			fShownGeneration = generation;
+			SwapInstalled(*data);
+			delete data;	// empty now: its lists were moved out
+			// the actions this reload (or an earlier one) was started for are done
+			for (auto it = fFinishing.begin(); it != fFinishing.end();) {
+				if (it->second <= generation) {
+					fActions.erase(it->first);
+					it = fFinishing.erase(it);
+				} else
+					++it;
+			}
+			Merge();
+			MaybeAskRestart();
 			break;
 		}
 
@@ -1813,9 +2153,15 @@ MainWindow::MessageReceived(BMessage* message)
 
 		case MSG_REFRESHED:
 		{
-			fRefreshing = false;
+			// fRefreshing stays until the list read after it arrives (MSG_PACKAGES)
 			const char* error = message->GetString("error", nullptr);
-			fPackagesError = error != nullptr
+			if (error == nullptr) {
+				fSystemNote.clear();	// what was found then is out of date
+				if (FILE* stamp = fopen(RefreshedStamp().c_str(), "w"))
+					fclose(stamp);
+			}
+			// its own field: the package list read after it doesn't clear it
+			fRefreshError = error != nullptr
 				? std::string("Refreshing failed: ") + error : "";
 			UpdateHeader();
 			break;
@@ -1901,15 +2247,21 @@ MainWindow::MessageReceived(BMessage* message)
 		case MSG_PKGMAN_DONE:
 		{
 			const char* error = message->GetString("error", "");
-			const char* key;
-			for (int32 i = 0; message->FindString("key", i, &key) == B_OK; i++) {
-				Action& action = fActions[key];
-				action = Action();
-				action.error = error;
-				if (action.error.empty())
-					fActions.erase(key);
+			std::vector<std::string> keys = PlanKeys(*message);
+#ifndef APP_VOS
+			// the kernel and the servers in it run the old version until a restart,
+			// asked for once the other updates are done (Finish)
+			for (const std::string& key : keys) {
+				if (fRestartKeys.erase(key) > 0 && *error == '\0')
+					fRestartPending = true;
 			}
-			ReloadInstalled();
+#endif
+			bool system = false;
+			for (const std::string& key : keys)
+				system |= fSystemKeys.erase(key) > 0;
+			if (system && *error != '\0')
+				fSystemNote = std::string("The system update failed: ") + error;
+			Finish(keys, error);
 			break;
 		}
 

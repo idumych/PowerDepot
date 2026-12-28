@@ -107,9 +107,13 @@ TestMixedReadme()
 static void
 TestCacheNames()
 {
-	CHECK(ForgeCacheName("https://github.com/idumych/PowerVM") == "github.com_idumych_powervm");
-	CHECK(ForgeCacheName("https://github.com/idumych/PowerVM.git/") == "github.com_idumych_powervm");
-	CHECK(ForgeCacheName("http://localhost:8766/a/../b") == "localhost_8766_a_.._b");
+	CHECK(ForgeCacheName("https://github.com/idumych/PowerVM") == "github.com_2Fidumych_2Fpowervm");
+	CHECK(ForgeCacheName("https://www.github.com/idumych/PowerVM.git/") == "github.com_2Fidumych_2Fpowervm");
+	CHECK(ForgeCacheName("http://localhost:8766/a/../b") == "localhost_3A8766_2Fa_2F.._2Fb");
+	// '_' in a name and '/' between names: two projects, two files
+	CHECK(ForgeCacheName("https://github.com/foo_bar/baz") == "github.com_2Ffoo__bar_2Fbaz");
+	CHECK(ForgeCacheName("https://github.com/foo_bar/baz") != ForgeCacheName("https://github.com/foo/bar_baz"));
+	CHECK(ForgeCacheName(".hidden/x")[0] != '.');
 	std::vector<std::string> urls = { "https://a.example/1.png", "http://b.example/2.jpg" };
 	CHECK(ReadUrlList(WriteUrlList(urls)) == urls);
 	CHECK(ReadUrlList("file:///etc/passwd\nhttps://x/a b.png\n\nhttps://ok/1.png")

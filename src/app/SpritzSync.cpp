@@ -20,7 +20,6 @@
 // what a download may weigh: a cichéto, the repository page and an icon
 static const long kMaxCicheto = 256 * 1024;
 static const long kMaxListing = 4 * 1024 * 1024;
-static const long kMaxRepoInfo = 16 * 1024;
 static const long kMaxIcon = 1024 * 1024;
 
 static const time_t kDay = 24 * 60 * 60;
@@ -62,7 +61,6 @@ struct SpritzFiles {
 	std::string dir, arch;
 
 	std::string Listing() const { return dir + "/repo-" + arch + ".html"; }
-	std::string RepoInfo() const { return dir + "/repo-" + arch + ".info"; }
 	// ids passed SafeSpritzId
 	std::string Cicheto(const std::string& id) const { return dir + "/" + id + ".json"; }
 	std::string Icon(const std::string& id) const { return dir + "/" + id + ".icon"; }
@@ -152,9 +150,6 @@ LoadSpritz(const SpritzFiles& files)
 	std::lock_guard<std::mutex> heavy(PackageReadLock());
 	SpritzData* data = new SpritzData;
 	std::string text, error;
-	if (ReadSmallFile(files.RepoInfo(), kMaxRepoInfo, text))
-		ReadSpritzRepoInfo(text, data->catalog.repositoryName,
-			data->catalog.repositoryIdentifier);
 	for (const auto& [id, package] : Listed(files)) {
 		SpritzApp app;
 		if (data->catalog.apps.count(package) > 0
@@ -193,24 +188,14 @@ SyncSpritz(BMessenger target)
 	bool cached = Exists(files.Listing());
 	if (cached)
 		send();		// at once, the fresh copy below
-	if (Fresh(files.Listing()) && Fresh(files.RepoInfo()))
+	if (Fresh(files.Listing()))
 		return;
 
-	if (!Fresh(files.Listing())) {
-		DownloadAll({ { SpritzListingUrl(arch), files.Listing() } }, kMaxListing,
-			[](const std::string& html) {
-				std::map<std::string, std::string> packages;
-				return ReadSpritzListing(html, packages);
-			});
-	}
-	if (!Fresh(files.RepoInfo())) {
-		DownloadAll({ { SpritzRepoInfoUrl(arch), files.RepoInfo() } }, kMaxRepoInfo,
-			[](const std::string& text) {
-				std::string name, identifier;
-				ReadSpritzRepoInfo(text, name, identifier);
-				return !name.empty();
-			});
-	}
+	DownloadAll({ { SpritzListingUrl(arch), files.Listing() } }, kMaxListing,
+		[](const std::string& html) {
+			std::map<std::string, std::string> packages;
+			return ReadSpritzListing(html, packages);
+		});
 
 	// the cichétos older than a day
 	std::map<std::string, std::string> listed = Listed(files);

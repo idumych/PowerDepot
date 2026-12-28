@@ -36,6 +36,17 @@ struct PkgmanChange {
 	std::string location;		// "system", "home"
 };
 
+// Installing one app that brings up to this many other packages along (libraries,
+// usually) goes ahead without asking, as in HaikuDepot.
+const size_t kQuietExtras = 10;
+
+// Whether a plan needs the user's yes: always to uninstall; to install or update,
+// when it uninstalls anything, replaces an installed package the user didn't choose
+// with a downloaded file, or brings more than kQuietExtras other packages along.
+// chosen: the packages the user asked for.
+bool PlanNeedsConfirmation(const std::string& verb, const std::vector<PkgmanChange>& changes,
+	const std::vector<std::string>& chosen);
+
 // Reads the plan pkgman prints before "Continue? [yes/no]" (run without -y and
 // answered "n"). True with changes filled ("Nothing to do.": none); false when
 // the output has no plan (pkgman failed: see PkgmanReason()).

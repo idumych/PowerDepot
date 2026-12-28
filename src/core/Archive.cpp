@@ -1,11 +1,13 @@
 #include "Archive.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <zlib.h>
 
 
 bool
-Gunzip(const std::string& in, std::string& out, std::string& error)
+Gunzip(const std::string& in, std::string& out, std::string& error, size_t maxSize)
 {
 	out.clear();
 	if (in.empty()) {
@@ -28,6 +30,13 @@ Gunzip(const std::string& in, std::string& out, std::string& error)
 		z.avail_out = sizeof(buffer);
 		status = inflate(&z, Z_NO_FLUSH);
 		out.append(buffer, sizeof(buffer) - z.avail_out);
+		if (out.size() > maxSize) {
+			// a small .gz can inflate to gigabytes
+			inflateEnd(&z);
+			out.clear();
+			error = "The file is too large.";
+			return false;
+		}
 		if (status == Z_STREAM_END) {
 			if (z.avail_in == 0)
 				break;
@@ -124,13 +133,30 @@ ForEachTarFile(const std::string& tar,
 			longName = Field(data, size);
 			continue;
 		}
+		if (type == 'x') {
+			// pax records, "LEN key=value\n": the next entry's path may be among them
+			for (size_t at = 0; at < size;) {
+				size_t length = strtoul(std::string(data + at, std::min<size_t>(size - at, 20)).c_str(),
+					nullptr, 10);
+				if (length == 0 || length > size - at)
+					break;
+				std::string record(data + at, length);
+				size_t space = record.find(' ');
+				if (space != std::string::npos && record.compare(space + 1, 5, "path=") == 0
+					&& record.back() == '\n')
+					longName = record.substr(space + 6, record.size() - space - 7);
+				at += length;
+			}
+			continue;
+		}
 		std::string path;
 		if (!longName.empty()) {
 			path = longName;
 			longName.clear();
 		} else {
 			path = Field(h, 100);
-			std::string prefix = memcmp(h + 257, "ustar", 5) == 0 ? Field(h + 345, 155) : "";
+			// only POSIX ustar has a prefix; old GNU ("ustar  ") keeps other fields there
+			std::string prefix = memcmp(h + 257, "ustar", 6) == 0 ? Field(h + 345, 155) : "";
 			if (!prefix.empty())
 				path = prefix + "/" + path;
 		}

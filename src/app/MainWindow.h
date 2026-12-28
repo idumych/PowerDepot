@@ -19,6 +19,8 @@
 #include "Source.h"
 #include "SpritzSync.h"
 
+struct PackageData;
+
 class BBitmap;
 class BButton;
 class BMenuItem;
@@ -90,7 +92,7 @@ private:
 	void UpdateDetail();			// the detail view and the Package menu
 	void UpdateEntry(const std::string& key);	// its row, the header and the detail
 	void UpdateSearchSort();		// by relevance while searching
-	void ReloadInstalled();
+	int32 ReloadInstalled();
 
 	const Entry* Selected() const;
 	const Entry* Find(const std::string& key) const;
@@ -106,6 +108,7 @@ private:
 	void ApplyPlan(const BMessage& plan);	// runs a plan's pkgman with -y
 	void EndPlan(const BMessage& plan, const char* error);	// canceled, failed or nothing to do
 	static std::vector<std::string> PlanKeys(const BMessage& plan);
+	std::string PageUrl(const Entry& entry);
 	void OpenPage(const Entry& entry);
 	void OpenApp(const Entry& entry);
 	void MaybeNotify();			// once, when the launch's data is in
@@ -113,6 +116,14 @@ private:
 	bool CanInstall(const Entry& entry) const;
 	const Entry* NameHolder(const Entry& entry) const;
 	bool AppUpdate(const Entry& entry) const;
+	bool SystemUpdate(const Entry& entry) const;	// Haiku/Renku: not an app's
+	bool InHome(const Entry& entry) const;		// installed in ~/config/packages
+	void AskRestart();
+	void SyncEntryRow(const std::string& key);
+	void Begin(const std::string& key, const char* verb, const char* text);
+	void Finish(const std::vector<std::string>& keys, const char* error);
+	void MaybeAskRestart();
+	void SwapInstalled(PackageData& data);
 	bool Busy(const Entry& entry) const;
 	const AppInfo* App(const Entry& entry);
 	BBitmap* SmallIcon(const Entry& entry);
@@ -121,6 +132,13 @@ private:
 
 	// the catalog and its parts
 	std::vector<PackageRecord> fRepository, fInstalledRecords;
+	bool fRestartPending = false;	// the haiku package was updated (Finish)
+	std::set<std::string> fRestartKeys;	// a running plan's keys that update haiku
+	// done actions waiting for the installed packages to be read again: key ->
+	// the reload generation that shows them (ReloadInstalled)
+	std::map<std::string, int32> fFinishing;
+	int32 fReloadGeneration = 0;
+	int32 fShownGeneration = 0;	// of the installed packages shown (MSG_RELOADED)
 	std::map<std::string, Installed> fInstalled;
 	std::map<std::string, HdsPackage> fHds;
 	std::vector<HdsCategory> fCategories;
@@ -134,7 +152,9 @@ private:
 	bool fRefreshing = false;
 	bool fMergePending = false;
 	bool fRefreshedForCache = false;	// refreshed once for a repository without a cache
-	std::string fPackagesError, fHdsError;
+	std::string fPackagesError, fRefreshError, fHdsError;
+	std::string fSystemNote;		// how the last system update ended, if not well
+	std::set<std::string> fSystemKeys;	// the keys of a running system update
 
 	// icons and apps, by package name
 	std::map<std::string, BBitmap*> fSmallIcons, fLargeIcons;

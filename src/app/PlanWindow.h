@@ -10,15 +10,9 @@
 #include <string>
 #include <vector>
 
-#include "Run.h"
+#include "Run.h"	// PkgmanChange, PlanNeedsConfirmation()
 
 class BWindow;
-
-// Whether a plan needs the user's yes: always to uninstall; to install or update,
-// when it uninstalls anything or brings more than a few other packages along.
-// chosen: the packages the user asked for.
-bool PlanNeedsConfirmation(const std::string& verb, const std::vector<PkgmanChange>& changes,
-	const std::vector<std::string>& chosen);
 
 // The plan from a MSG_PLAN answer (Work.h).
 std::vector<PkgmanChange> PlanChanges(const BMessage& plan);

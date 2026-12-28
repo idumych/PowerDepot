@@ -42,6 +42,15 @@ click Uninstall in it; wait until the row no longer shows "Installed".
 PASS when: `pkgman search -i 2048` saved to `{p}-uninstalled.txt` says
 "No matching packages found."
 
+### system-update
+Steps: on a guest whose `haiku` package is older than its repository's (a Renku nightly a
+few days old), start Power Depot and wait for the catalog. The header says "… system update
+available" and Update all is enabled. Click Update all; the confirmation, titled "Update the
+system?", lists the `haiku` package's update. Click Update; when it finishes, the alert
+offers Later and Restart. Click Later.
+PASS when: `pkgman search -i -D haiku`, saved to `{p}-system.txt`, shows `haiku` at the
+repository's version, and the header no longer mentions a system update.
+
 ### forge-update
 Steps: File ▸ Add app from a forge…; type `http://<host LAN IP>:8765/test/hello`; wait for the
 preview "hello 1.0.0"; add and install it; check `hello` 1.0.0 is installed. Copy

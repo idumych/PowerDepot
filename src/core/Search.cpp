@@ -1,4 +1,5 @@
 #include "Search.h"
+#include "Text.h"
 
 #include "Json.h"
 
@@ -29,9 +30,7 @@ UrlEncode(const std::string& text)
 std::vector<SearchRequest>
 SearchRequests(const std::string& query)
 {
-	std::string q = query;
-	while (!q.empty() && isspace((unsigned char)q.back())) q.pop_back();
-	while (!q.empty() && isspace((unsigned char)q.front())) q.erase(0, 1);
+	std::string q = Trimmed(query);
 	std::string spaced = q.empty() ? "" : q + " ";
 
 	std::vector<SearchRequest> requests;
@@ -109,15 +108,6 @@ ReadSearch(Source::Kind kind, const std::string& text, std::vector<Project>& out
 }
 
 
-static std::string
-Lower(std::string s)
-{
-	for (char& c : s)
-		c = tolower((unsigned char)c);
-	return s;
-}
-
-
 bool
 ForHaikuOrRenku(const Project& project)
 {
@@ -129,7 +119,8 @@ ForHaikuOrRenku(const Project& project)
 		std::regex::icase);
 	static const std::regex other(
 		"poem|poetry|syllab|\\bjax\\b|deepmind|neural|\\bllm\\b|\\bgpt|claude"
-		"|haiku \\d|haiku animator|wordpress|data science",
+		"|haiku \\d|haiku animator|wordpress|data science|senryu"
+		"|haikus? (for|as|in|from) (your |git )*commit messages?|commit messages? (as|into|to) haikus?",
 		std::regex::icase);
 	// a bare "haiku" topic also tags poems: Haiku's own repos match by owner or text
 	static const char* const madeTopics[] = { "haiku-os", "haikuos", "haiku-app",
@@ -139,16 +130,10 @@ ForHaikuOrRenku(const Project& project)
 	static const char* const owners[] = { "haiku", "haikuarchives", "haikuports",
 		"renkuos" };
 
-	std::string text = project.source.Name() + " " + project.description;
-	if (std::regex_search(text, other))
-		return false;
+	// a Haiku topic or owner wins over a poem word ("an LLM chat app", HaikuArchives/gptpart)
 	std::vector<std::string> topics;
 	for (const std::string& t : project.topics)
 		topics.push_back(Lower(t));
-	for (const char* t : otherTopics)
-		if (std::find(topics.begin(), topics.end(), t) != topics.end())
-			return false;
-
 	for (const char* t : madeTopics)
 		if (std::find(topics.begin(), topics.end(), t) != topics.end())
 			return true;
@@ -156,6 +141,13 @@ ForHaikuOrRenku(const Project& project)
 	for (const char* o : owners)
 		if (owner == o)
 			return true;
+
+	std::string text = project.source.Name() + " " + project.description;
+	if (std::regex_search(text, other))
+		return false;
+	for (const char* t : otherTopics)
+		if (std::find(topics.begin(), topics.end(), t) != topics.end())
+			return false;
 	return std::regex_search(text, made);
 }
 

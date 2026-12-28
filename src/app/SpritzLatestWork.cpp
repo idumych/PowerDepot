@@ -55,18 +55,6 @@ static std::deque<LatestJob> sJobs;
 static bool sRunning = false;
 
 
-static std::vector<std::string>
-CurlArgs(const std::string& url, std::vector<std::string> options)
-{
-	std::vector<std::string> argv = { "curl", "-g", "-A", kUserAgent };
-	argv.insert(argv.end(), options.begin(), options.end());
-	if (url.compare(0, 8, "https://") == 0)
-		argv.insert(argv.end(), { "--proto", "=https", "--proto-redir", "=https" });
-	argv.push_back(url);
-	return argv;
-}
-
-
 // The cached tag for url, when the cache is fresh and about the same address.
 static bool
 CachedTag(const std::string& file, const std::string& url, std::string& tag)
@@ -102,28 +90,20 @@ CacheTag(const std::string& file, const std::string& url, const std::string& tag
 static bool
 FetchTag(const LatestJob& job, const std::string& url, std::string& tag)
 {
-	std::string output;
 	tag.clear();
-	if (job.prerelease) {
-		// the feed: newest first, prereleases included
-		if (Run(CurlArgs(url, { "-sSfL", "--max-time", "30", "--max-filesize", kMaxFeed }),
-				output) != 0)
-			return false;
-		tag = TagFromFeed(output);
-		return true;
+	if (!job.prerelease) {
+		// the redirect to the latest release's page (404, no such project, is cached too)
+		bool reached;
+		tag = LatestTag(job.source, &reached);
+		return reached;
 	}
-	// the redirect to the latest release's page, not followed
-	if (Run(CurlArgs(url, { "-sS", "-o", "/dev/null", "--max-time", "20",
-			"-w", "%{http_code} %{redirect_url}" }), output) != 0)
+	// the feed: newest first, prereleases included
+	std::string output;
+	if (Run(Curl(url, { "-A", kUserAgent, "-sSfL", "--max-time", "30", "--max-filesize",
+			kMaxFeed }), output) != 0)
 		return false;
-	int code = atoi(output.c_str());
-	if (code >= 300 && code < 400) {
-		size_t space = output.find(' ');
-		if (space != std::string::npos)
-			tag = TagFromReleaseUrl(output.substr(space + 1));
-		return true;
-	}
-	return code == 404;		// no such project: nothing to ask again soon
+	tag = TagFromFeed(output);
+	return true;
 }
 
 
@@ -214,7 +194,7 @@ ReadReleaseFor(const SpritzReleaseInstall& request, Release& release, std::strin
 		error = "its package is " + release.package + ", not " + request.package;
 		return false;
 	}
-	if (CompareVersions(release.version, request.repositoryVersion) <= 0) {
+	if (CompareReleaseVersion(request.repositoryVersion, release.version) >= 0) {
 		error = "its package (" + release.version + ") isn't newer";
 		return false;
 	}
@@ -248,6 +228,11 @@ SpritzReleaseInstallThread(BMessenger target, BMessage run, SpritzReleaseInstall
 	target.SendMessage(&fallback);
 	std::string verb = run.GetString("verb", "install");
 	run.AddString("argv", verb == "update" ? "update" : "install");
+#ifndef APP_VOS
+	// the installed copy is in ~/config/packages: update it there
+	if (run.GetBool("home", false))
+		run.AddString("argv", "-H");
+#endif
 	run.AddString("argv", request.package.c_str());
 	PlanThread(target, run);
 }

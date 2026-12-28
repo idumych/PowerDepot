@@ -28,9 +28,10 @@ void ForgeMediaThread(BMessenger target, std::string address, Source source,
 // addresses); empty when there are none or they aren't known yet.
 std::vector<HdsScreenshot> ForgeScreenshots(const std::string& address);
 
-// When ForgeMediaThread kept release's package and it still has the release's size,
-// moves it to file (for an install) and returns true.
-bool TakeForgePackage(const Release& release, const std::string& file);
+// When ForgeMediaThread kept release's package for the forge app at address and it
+// still has the release's size, moves it to file (for an install) and returns true.
+bool TakeForgePackage(const std::string& address, const Release& release,
+	const std::string& file);
 
 // Waits for the package reads under way (each finishes the package it reads), before
 // quitting: see StopPackageApps().

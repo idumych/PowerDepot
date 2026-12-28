@@ -3,15 +3,15 @@
 ![PowerDepot: Every app, one window. Screenshots of the installed packages with updates, an app followed on GitHub, the featured games and the main window on Haiku](docs/hero.png)
 
 Finds, installs and updates apps on Haiku and Renku OS, from the system's package
-repositories and from developers' own releases on GitHub, GitLab and Codeberg.
-It's an alternative to HaikuDepot, and it replaces PowerUp. On VitruvianOS (V\OS, a
-BeOS-like OS based on Linux) it installs and updates apps from V\OS's own repository and
-from those releases.
+repositories and from developers' own releases on GitHub, GitLab and Codeberg, and
+updates the system itself. It does the jobs of HaikuDepot and SoftwareUpdater, and it
+replaces PowerUp. On VitruvianOS (V\OS, a BeOS-like OS based on Linux) it installs and
+updates apps from V\OS's own repository and from those releases.
 
-> **[Download Power Depot 0.4.1](https://github.com/idumych/PowerDepot/releases/tag/v0.4.1)**
-> for Renku OS (`pkgman install ./powerdepot-0.4.1-1-x86_64.hpkg`, or `-arm64.hpkg` on
+> **[Download Power Depot 0.5.0](https://github.com/idumych/PowerDepot/releases/tag/v0.5.0)**
+> for Renku OS (`pkgman install ./powerdepot-0.5.0-1-x86_64.hpkg`, or `-arm64.hpkg` on
 > arm64) and VitruvianOS 0.7
-> (`sudo apt install ./powerdepot_0.4.1-1_amd64.deb`, or `_arm64.deb`).
+> (`sudo apt install ./powerdepot_0.5.0-1_amd64.deb`, or `_arm64.deb`).
 >
 > On Renku OS, PowerDepot is also in [Spritz Depot](https://spritzdepot.desktoponfire.com/app/io.github.idumych.powerdepot), which installs it and follows new releases.
 
@@ -32,11 +32,13 @@ from those releases.
 - **Install, update, uninstall and open** with a click: `pkgman` does the work, one
   package at a time, and the row shows how it's going. Open starts the app from its
   Deskbar entry, like HaikuDepot's Open.
-- **Updates:** the header counts the apps that can be updated and Update all updates
-  them. System packages (`haiku`, compilers, libraries) are left to SoftwareUpdater,
-  as in HaikuDepot; Show ▸ Updates still lists them to update one by one. Power Depot
-  sends a notification when apps can be updated. File ▸ Check for updates (Alt+R)
-  refreshes the repositories and checks the forge apps again.
+- **Updates:** the header counts the apps that can be updated and says when a system
+  update is available (`haiku`, compilers, libraries). Update all updates the apps and,
+  on Haiku and Renku, the whole system, as SoftwareUpdater does (`pkgman update`); it
+  lists every change for you to confirm first. When the `haiku` package was updated,
+  Power Depot offers to restart. On V\OS, system updates stay with V\OS's own updater.
+  Power Depot sends a notification when apps or the system can be updated. File ▸
+  Check for updates (Alt+R) refreshes the repositories and checks the forge apps again.
 - **The log:** File ▸ Show log (Alt+L; Ctrl+L on V\OS) shows what `pkgman` (apt on V\OS)
   and the downloads print while Power Depot installs, updates, uninstalls and refreshes,
   as it happens.
@@ -139,15 +141,15 @@ database in place of the package kit on V\OS.
 
 ## Status
 
-[Version 0.4.1](https://github.com/idumych/PowerDepot/releases/tag/v0.4.1): packages for Renku OS (x86_64, arm64) and VitruvianOS 0.7 (amd64, arm64). New in 0.4.1: a forge app whose release also holds a package it needs (xine and its xine_lib) installs together with that package; before, the install failed. The x86_64 package may also install on Haiku R1/beta6, but 0.4.1 isn't tested there.
+[Version 0.5.0](https://github.com/idumych/PowerDepot/releases/tag/v0.5.0): packages for Renku OS (x86_64, arm64) and VitruvianOS 0.7 (amd64, arm64). New in 0.5.0: on Haiku and Renku, Update all also updates the system, as SoftwareUpdater does, and offers a restart when the `haiku` package was updated. The x86_64 package may also install on Haiku R1/beta6, but 0.5.0 isn't tested there.
 
 | Platform | State |
 |---|---|
 | Haiku R1/beta6, x86_64 | Not tested since 0.2.0, which passed the same checks as Renku there |
-| Renku OS, x86_64 | 0.4.1 tested in QEMU on Renku's x86_64 nightly: the catalog with HaikuDepotServer's data, installing and uninstalling 2048 from HaikuPorts, a test app installed and updated from a fake Forgejo server, an update that needs a library from the same release, and the log. The VM's IPv6 was worked around for a Renku bug (RenkuOS/Source#1594) that stops pkgman from downloading from HaikuPorts |
-| Renku OS, arm64 | 0.4.1 tested on the Renku arm64 nightly in emulated QEMU (see the release notes for what ran) |
-| VitruvianOS 0.7, amd64 | 0.4.1 tested in QEMU on a 0.7.0 install: V\OS's repository with the Store's icons, installing and uninstalling BeOhms from it (V\OS's password window), a test app installed and updated from a fake Forgejo server, an update that needs a library from the same release, and the log |
-| VitruvianOS 0.7, arm64 | 0.4.1 tested on a 0.7.0 install in emulated arm64 QEMU (see the release notes for what ran) |
+| Renku OS, x86_64 | 0.5.0 tested in QEMU on Renku's x86_64 nightly: the catalog with HaikuDepotServer's data, installing and uninstalling 2048 from HaikuPorts, a system update with Update all, a test app installed and updated from a fake Forgejo server, an update that needs a library from the same release, and the log. The VM's IPv6 was worked around for a Renku bug (RenkuOS/Source#1594) that stops pkgman from downloading from HaikuPorts |
+| Renku OS, arm64 | 0.5.0 tested on the Renku arm64 nightly in emulated QEMU (see the release notes for what ran) |
+| VitruvianOS 0.7, amd64 | 0.5.0 tested in QEMU on a 0.7.0 install: V\OS's repository with the Store's icons, installing and uninstalling BeOhms from it (V\OS's password window), a test app installed and updated from a fake Forgejo server, an update that needs a library from the same release, and the log |
+| VitruvianOS 0.7, arm64 | 0.5.0 tested on a 0.7.0 install in emulated arm64 QEMU (see the release notes for what ran) |
 
 ## Licence
 

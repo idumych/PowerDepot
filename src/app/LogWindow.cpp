@@ -8,6 +8,8 @@
 #include <TextView.h>
 #include <Window.h>
 
+#include <string.h>
+
 #include "Common.h"
 
 
@@ -42,6 +44,22 @@ private:
 	void Append(const std::string& text)
 	{
 		fText->Insert(fText->TextLength(), text.c_str(), text.size());
+		// a big update prints megabytes: keep the last 256 KB, from a line's start
+		const int32 kMax = 256 * 1024;
+		int32 length = fText->TextLength();
+		if (length > kMax) {
+			const char* all = fText->Text();
+			const char* cut = strchr(all + length - kMax, '\n');
+			if (cut != nullptr)
+				cut++;
+			else {
+				// one long line (progress output): cut at a character's start
+				cut = all + length - kMax;
+				while ((*cut & 0xc0) == 0x80)
+					cut++;
+			}
+			fText->Delete(0, cut - all);
+		}
 		fText->ScrollToOffset(fText->TextLength());
 	}
 

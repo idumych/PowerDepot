@@ -9,7 +9,6 @@
 #include <ScrollView.h>
 #include <StringView.h>
 #include <TextView.h>
-#include <TranslationUtils.h>
 
 #include <algorithm>
 #include <thread>
@@ -299,6 +298,7 @@ DetailView::Set(const Entry* entry, const DetailState& state)
 		for (BButton* button : { fInstall, fUninstall, fOpen, fPage })
 			button->SetEnabled(false);
 		fScreenshots.clear();
+		_ForgetScreenshots();
 		_ShowScreenshot();
 		return;
 	}
@@ -347,7 +347,7 @@ DetailView::Set(const Entry* entry, const DetailState& state)
 	fInstall->SetEnabled(state.canInstall);
 	fUninstall->SetEnabled(state.canUninstall);
 	fOpen->SetEnabled(state.canOpen);
-	fPage->SetEnabled(true);
+	fPage->SetEnabled(state.canOpenPage);
 
 	if (!same) {
 		fDescriptionText = entry->description;
@@ -355,7 +355,26 @@ DetailView::Set(const Entry* entry, const DetailState& state)
 		fDescription->ScrollToOffset(0);
 		fScreenshots = entry->screenshots;
 		fShotIndex = 0;
+		_ForgetScreenshots();
 		_ShowScreenshot();
+	}
+}
+
+
+// Frees the cached screenshots that aren't the entry's: 30 apps' would take hundreds
+// of megabytes.
+void
+DetailView::_ForgetScreenshots()
+{
+	for (auto it = fShotCache.begin(); it != fShotCache.end();) {
+		bool current = std::any_of(fScreenshots.begin(), fScreenshots.end(),
+			[&](const HdsScreenshot& shot) { return shot.code == it->first; });
+		if (current)
+			++it;
+		else {
+			delete it->second;
+			it = fShotCache.erase(it);
+		}
 	}
 }
 
@@ -400,15 +419,22 @@ DetailView::MessageReceived(BMessage* message)
 		{
 			std::string code = message->GetString("code", "");
 			fShotPending.erase(code);
-			const char* path = message->GetString("path", nullptr);
 			bool shown = !fScreenshots.empty() && fScreenshots[fShotIndex].code == code;
-			if (path == nullptr) {
+			BBitmap* bitmap = nullptr;
+			if (message->FindPointer("bitmap", (void**)&bitmap) != B_OK) {
 				// not cached: tried again when it's shown again
 				if (shown)
 					fShot->Set(nullptr, "Could not load it", "");
 				break;
 			}
-			fShotCache[code] = BTranslationUtils::GetBitmap(path);
+			// only the entry shown is kept
+			bool current = std::any_of(fScreenshots.begin(), fScreenshots.end(),
+				[&](const HdsScreenshot& shot) { return shot.code == code; });
+			if (!current || fShotCache.count(code) > 0) {
+				delete bitmap;
+				break;
+			}
+			fShotCache[code] = bitmap;
 			if (shown)
 				_ShowScreenshot();
 			break;

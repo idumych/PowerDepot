@@ -18,6 +18,11 @@
 #include "Search.h"
 #include "Source.h"
 
+// curl's command line for url: no globbing ("-g": [] and {} in an address from the
+// network stay as they are), and an https address only goes to https addresses,
+// redirects included. options go before the address.
+std::vector<std::string> Curl(const std::string& url, std::vector<std::string> options);
+
 // GETs url with curl into body. Returns the HTTP status, or 0 with error set when
 // curl couldn't run or reach the server. GitHub's limit for requests without a token
 // (60 an hour) is told apart from other refusals.
@@ -62,15 +67,27 @@ void PackageAppsThread(BMessenger target,
 // I/O scheduler after the app was killed while a reader was in a read.)
 void StopPackageApps();
 
-// MSG_SCREENSHOT with "code" and "path", or "error": the screenshot scaled to fit
-// width x height, downloaded into the cache unless it's there already.
+// MSG_SCREENSHOT with "code" and "bitmap", or "error": the screenshot (downloaded into
+// the cache unless it's there already) as a BBitmap* scaled to fit width x height that
+// the receiver owns, nullptr when it can't be shown.
 void ScreenshotThread(BMessenger target, std::string code, int width, int height);
+
+// The latest release's tag from the redirect of …/releases/latest (not followed),
+// or "" when there's none or the forge didn't answer. reached: whether the forge gave
+// a definite answer (a redirect, or 404 for no such project) worth remembering.
+std::string LatestTag(const Source& source, bool* reached = nullptr);
 
 // MSG_CHECKED with "address" and the latest release ("tag", "page", "asset", "url",
 // "size") or "error". known: the release seen before (empty when none); when the
 // release page's redirect still names its tag, it's the answer, without the forge's
 // rate-limited API.
 void CheckThread(BMessenger target, std::string address, Source source, Release known);
+
+// CheckThread() for the forge windows, with what's installed, read here and not on
+// the window's thread: "installed", the version of the release's package, and "icon",
+// its BBitmap* at iconSize the receiver owns (each only when it's installed).
+void CheckInstalledThread(BMessenger target, std::string address, Source source,
+	float iconSize);
 
 // MSG_SEARCHED with "generation", "forge", "project" messages and maybe "error".
 void SearchThread(BMessenger target, int32 generation, SearchRequest request);
@@ -93,6 +110,10 @@ void ReadReleaseOthers(const BMessage& message, Release& release);
 // or MSG_INSTALLED ("key", "error") when a download failed. The window installs the
 // files with PkgmanThread, which deletes them.
 void ForgeInstallThread(BMessenger target, BMessage run, Release release);
+
+// Deletes forge install downloads left by an earlier run (cut short by quitting). Call
+// once at launch, before any install starts.
+void EmptyInstallDirectory();
 
 // Runs pkgman (argv without "pkgman") for keys: MSG_PKGMAN_DONE with every "key" and
 // "error" when it failed; then deletes removeFiles. One pkgman at a time.

@@ -1,6 +1,7 @@
 #include "Source.h"
 
 #include "Json.h"
+#include "Text.h"
 
 #include <algorithm>
 #include <cctype>
@@ -8,13 +9,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
-
-
-static bool
-EndsWith(const std::string& s, const std::string& end)
-{
-	return s.size() >= end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0;
-}
 
 
 static bool
@@ -30,17 +24,23 @@ SafePart(const std::string& s)
 
 
 std::string
+GitLabId(const std::string& path)
+{
+	std::string id;
+	for (char c : path)
+		id += c == '/' ? std::string("%2F") : std::string(1, c);
+	return id;
+}
+
+
+std::string
 Source::ApiUrl() const
 {
 	switch (kind) {
 		case GitHub:
 			return "https://api.github.com/repos/" + path + "/releases/latest";
-		case GitLab: {
-			std::string id;
-			for (char c : path)
-				id += c == '/' ? std::string("%2F") : std::string(1, c);
-			return base + "/api/v4/projects/" + id + "/releases/permalink/latest";
-		}
+		case GitLab:
+			return base + "/api/v4/projects/" + GitLabId(path) + "/releases/permalink/latest";
 		case Forgejo:
 			return base + "/api/v1/repos/" + path + "/releases/latest";
 	}
@@ -58,7 +58,7 @@ ParseSource(const std::string& address, Source& out, std::string& error)
 	std::string scheme = "https://";
 	size_t pos = a.find("://");
 	if (pos != std::string::npos) {
-		scheme = a.substr(0, pos + 3);
+		scheme = Lower(a.substr(0, pos + 3));
 		if (scheme != "https://" && scheme != "http://") {
 			error = "Only http and https addresses are supported.";
 			return false;
@@ -92,6 +92,7 @@ ParseSource(const std::string& address, Source& out, std::string& error)
 			error = "That address has an invalid host name.";
 			return false;
 		}
+	host = Lower(host);	// host names aren't case-sensitive; owner/repo keep theirs
 	if (host.compare(0, 4, "www.") == 0) host.erase(0, 4);
 
 	if (host == "github.com") s.kind = Source::GitHub;
@@ -101,7 +102,12 @@ ParseSource(const std::string& address, Source& out, std::string& error)
 	size_t keep = 2;
 	if (s.kind == Source::GitLab) {
 		keep = 0;
-		while (keep < parts.size() && parts[keep] != "-") keep++;
+		// "-" (/-/releases) or, after group/repo, a page inside the project (/tree/main);
+		// releases, tags and issues live under /-/, so they can be project names
+		static const std::set<std::string> pages = { "tree", "blob" };
+		while (keep < parts.size() && parts[keep] != "-"
+			&& (keep < 2 || pages.count(parts[keep]) == 0))
+			keep++;
 	}
 	if (parts.size() < 2 || keep < 2) {
 		error = "Enter a project address such as https://github.com/owner/project.";
@@ -242,21 +248,11 @@ OtherAssets(const std::vector<std::string>& names, const std::string& arch, int 
 }
 
 
-static std::string
-TrimSpaces(const std::string& text)
-{
-	size_t first = text.find_first_not_of(" \t\n");
-	if (first == std::string::npos)
-		return "";
-	return text.substr(first, text.find_last_not_of(" \t\n") - first + 1);
-}
-
-
 std::string
 ResolvableName(const std::string& text)
 {
-	std::string name = TrimSpaces(text);
-	return TrimSpaces(name.substr(0, name.find_first_of(" \t<>=(")));
+	std::string name = Trimmed(text);
+	return Trimmed(name.substr(0, name.find_first_of(" \t<>=(")));
 }
 
 
@@ -267,7 +263,7 @@ SplitRelations(const std::string& field)
 	size_t start = 0;
 	while (start <= field.size()) {
 		size_t comma = field.find(',', start);
-		std::string entry = TrimSpaces(field.substr(start,
+		std::string entry = Trimmed(field.substr(start,
 			comma == std::string::npos ? std::string::npos : comma - start));
 		if (!entry.empty())
 			entries.push_back(entry);
@@ -280,9 +276,28 @@ SplitRelations(const std::string& field)
 
 
 std::vector<size_t>
-NeededPackages(const PackageNeeds& package, const std::vector<PackageNeeds>& others)
+NeededPackages(const PackageNeeds& package, const std::vector<PackageNeeds>& others,
+	const std::vector<std::string>& installedProvides,
+	const std::vector<std::string>& installedNames)
 {
+	// names only: a release "foo" doesn't update foo-ng just because foo-ng provides foo
+	std::set<std::string> installed;
+	for (const std::string& name : installedNames)
+		installed.insert(ResolvableName(name));
+	// only a release package that updates an installed one replaces what that one provides
+	std::set<std::string> offered;
+	for (const PackageNeeds& other : others) {
+		if (installed.count(ResolvableName(other.name)) == 0)
+			continue;
+		offered.insert(ResolvableName(other.name));
+		for (const std::string& provide : other.provides)
+			offered.insert(ResolvableName(provide));
+	}
 	std::set<std::string> provided;
+	// what the system has already, unless the release updates it (its update's own companion)
+	for (const std::string& provide : installedProvides)
+		if (offered.count(ResolvableName(provide)) == 0)
+			provided.insert(ResolvableName(provide));
 	std::vector<std::string> pending;
 	std::vector<size_t> chosen;
 	auto add = [&](const PackageNeeds& p) {
@@ -334,13 +349,6 @@ NeededPackages(const PackageNeeds& package, const std::vector<PackageNeeds>& oth
 }
 
 
-static bool
-StartsWith(const std::string& text, const char* prefix)
-{
-	return text.compare(0, strlen(prefix), prefix) == 0;
-}
-
-
 bool
 ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
 	Release& out, std::string& error, const std::string& project, bool allowHttp)
@@ -354,6 +362,10 @@ ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
 	r.tag = json["tag_name"].str;
 	if (r.tag.empty()) {
 		error = "The project has no releases.";
+		return false;
+	}
+	if (r.tag.size() > 200) {	// kept in settings and shown
+		error = "The latest release's name is too long.";
 		return false;
 	}
 
@@ -386,12 +398,12 @@ ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
 		error = "The package's download address isn't secure (http).";
 		return false;
 	}
-	if (!StartsWith(url, "https://") && !StartsWith(url, "http://")) {
+	if (!SafeWebUrl(url)) {
 		error = "The package's download address isn't a web address.";
 		return false;
 	}
-	// opened in the browser: only a web address
-	if (!StartsWith(r.page, "https://") && !StartsWith(r.page, "http://"))
+	// opened in the browser and kept in settings: only a web address
+	if (!SafeWebUrl(r.page))
 		r.page.clear();
 	r.assetName = names[i];
 	r.assetUrl = url;
@@ -400,7 +412,9 @@ ReadRelease(Source::Kind kind, const std::string& text, const std::string& arch,
 	// the same rules for their addresses, but one that breaks them is just left out
 	for (int other : OtherAssets(names, arch, i)) {
 		const std::string& address = urls[other];
-		if (StartsWith(address, "https://") || (allowHttp && StartsWith(address, "http://")))
+		// a bounded few: they're saved in settings with the app
+		if (r.others.size() < 20 && SafeWebUrl(address)
+				&& (StartsWith(address, "https://") || allowHttp))
 			r.others.push_back({ names[other], address, sizes[other] });
 	}
 	r.othersRead = true;
@@ -449,8 +463,7 @@ ProjectPackageName(const std::string& project)
 }
 
 
-// "https://www.GitHub.com/Owner/Repo.git/" -> "github.com/owner/repo"
-static std::string
+std::string
 ProjectKey(const std::string& url)
 {
 	std::string key = url;

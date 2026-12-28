@@ -97,16 +97,6 @@ ReadInstalled(std::vector<PackageRecord>& records, std::map<std::string, Install
 }
 
 
-std::map<std::string, Installed>
-InstalledPackages()
-{
-	std::vector<PackageRecord> records;
-	std::map<std::string, Installed> installed;
-	ReadInstalled(records, installed);
-	return installed;
-}
-
-
 static BPackageArchitecture
 MachineArchitecture()
 {
@@ -272,23 +262,40 @@ ReadPackageApp(const Installed& package, float size, float smallSize)
 
 	if (!scanner.fPath.empty()) {
 		BPath path(package.root.Path(), scanner.fPath.c_str());
-		BFile file(path.Path(), B_READ_ONLY);
-		BAppFileInfo info(&file);
-		auto read = [&](float edge) {
-			BBitmap* icon = new BBitmap(BRect(0, 0, edge - 1, edge - 1), B_RGBA32);
-			if (info.InitCheck() != B_OK || info.GetIcon(icon, (icon_size)edge) != B_OK) {
-				delete icon;
-				icon = nullptr;
-			}
-			return icon;
-		};
-		app.icon = read(size);
-		app.smallIcon = read(smallSize);
+		ReadAppIcons(path.Path(), size, smallSize, app);
 	}
 	return app;
 }
 
 #endif	// APP_VOS
+
+
+std::map<std::string, Installed>
+InstalledPackages()
+{
+	std::vector<PackageRecord> records;
+	std::map<std::string, Installed> installed;
+	ReadInstalled(records, installed);
+	return installed;
+}
+
+
+void
+ReadAppIcons(const char* path, float size, float smallSize, PackageApp& app)
+{
+	BFile file(path, B_READ_ONLY);
+	BAppFileInfo info(&file);
+	auto read = [&](float edge) {
+		BBitmap* icon = new BBitmap(BRect(0, 0, edge - 1, edge - 1), B_RGBA32);
+		if (info.InitCheck() != B_OK || info.GetIcon(icon, (icon_size)edge) != B_OK) {
+			delete icon;
+			icon = nullptr;
+		}
+		return icon;
+	};
+	app.icon = read(size);
+	app.smallIcon = read(smallSize);
+}
 
 
 std::mutex&

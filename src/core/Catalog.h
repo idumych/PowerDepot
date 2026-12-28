@@ -56,8 +56,13 @@ struct Entry {
 
 // Haiku's version order, as BPackageVersion::Compare(): major.minor.micro compared
 // part by part, numbers as numbers and text as text; a "~pre" release sorts before
-// the release; then the revision after the last '-'. <0, 0, >0.
+// the release; then the revision after the last '-'; Debian's "epoch:" first. <0, 0, >0.
 int CompareVersions(const std::string& a, const std::string& b);
+
+// CompareVersions(installed, release) for a version read from a package's file name,
+// which leaves Debian's epoch out ("foo_2.1_amd64.deb" of "1:2.1"): it takes the
+// installed one's.
+int CompareReleaseVersion(const std::string& installed, const std::string& release);
 
 // Whether a package is an app by its name alone: not a _devel, _debuginfo, _source or
 // _doc package, not lib…, not a font or a haiku system package. Only for a package

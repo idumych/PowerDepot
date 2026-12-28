@@ -29,9 +29,10 @@ std::string RawBaseUrl(const Source& source);
 std::vector<std::string> ReadmeImages(const std::string& readme, const Source& source,
 	bool allowHttp = false, size_t max = 6);
 
-// A file name for a project's cached data: its address with everything but letters,
-// digits, '.' and '-' as '_' ("https://github.com/idumych/PowerVM" ->
-// "github.com_idumych_powervm"; case aside, like the forges).
+// A file name for a project's cached data: its ProjectKey with '_' as "__" and
+// everything else but letters, digits, '.' and '-' as '_' and its hex code
+// ("https://github.com/idumych/PowerVM" -> "github.com_2Fidumych_2Fpowervm"; case
+// aside, like the forges). Two projects never get the same name.
 std::string ForgeCacheName(const std::string& address);
 
 // The cached list of screenshot addresses (one per line) back as a list: lines that

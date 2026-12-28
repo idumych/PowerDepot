@@ -34,10 +34,10 @@ struct Parser {
 	bool Hex4(unsigned& c)
 	{
 		if (i + 4 > s.size()) return false;
-		char* end;
-		std::string h = s.substr(i, 4);
-		c = strtoul(h.c_str(), &end, 16);
-		if (end != h.c_str() + 4) return false;
+		// exactly four hex digits: strtoul would take "+041" or "0x41"
+		for (size_t k = i; k < i + 4; k++)
+			if (!isxdigit((unsigned char)s[k])) return false;
+		c = strtoul(s.substr(i, 4).c_str(), nullptr, 16);
 		i += 4;
 		return true;
 	}
@@ -62,12 +62,19 @@ struct Parser {
 				case 'u': {
 					unsigned c;
 					if (!Hex4(c)) return false;
-					if (c >= 0xd800 && c < 0xdc00 && s.compare(i, 2, "\\u") == 0) {
-						i += 2;
+					if (c >= 0xd800 && c < 0xdc00) {
+						// a pair only with a low half next; a lone half is U+FFFD
 						unsigned lo;
-						if (!Hex4(lo)) return false;
-						c = 0x10000 + ((c - 0xd800) << 10) + (lo - 0xdc00);
-					}
+						size_t at = i;
+						if (s.compare(i, 2, "\\u") == 0 && (i += 2, Hex4(lo))
+								&& lo >= 0xdc00 && lo < 0xe000)
+							c = 0x10000 + ((c - 0xd800) << 10) + (lo - 0xdc00);
+						else {
+							i = at;
+							c = 0xfffd;
+						}
+					} else if (c >= 0xdc00 && c < 0xe000)
+						c = 0xfffd;
 					Utf8(out, c);
 					break;
 				}
@@ -94,7 +101,9 @@ struct Parser {
 				if (i >= s.size() || !Str(key)) { ok = false; break; }
 				Space();
 				if (i >= s.size() || s[i++] != ':') { ok = false; break; }
-				if (!Value(v.members[key])) { ok = false; break; }
+				Json& member = v.members[key];
+				member = Json();	// a repeated key: the last one, not the two merged
+				if (!Value(member)) { ok = false; break; }
 				Space();
 				if (i < s.size() && s[i] == ',') { i++; continue; }
 				if (i < s.size() && s[i] == '}') { i++; break; }

@@ -2,6 +2,7 @@
 #include "Defaults.h"
 #include "Json.h"
 #include "Source.h"
+#include "Text.h"
 
 #include <algorithm>
 #include <cctype>
@@ -11,28 +12,18 @@
 #include <sstream>
 
 
-static std::string
-Lower(std::string s)
-{
-	for (char& c : s)
-		c = tolower((unsigned char)c);
-	return s;
-}
-
-
-static bool
-EndsWith(const std::string& s, const std::string& end)
-{
-	return s.size() >= end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0;
-}
-
-
 // Digits as numbers, the rest as text, case aside: like BPrivate::NaturalCompare().
+// '~' sorts before everything, even the end, as in dpkg ("1~bpo12" < "1").
 static int
 NaturalCompare(const std::string& a, const std::string& b)
 {
 	size_t i = 0, j = 0;
-	while (i < a.size() && j < b.size()) {
+	while (i < a.size() || j < b.size()) {
+		bool tildeA = i < a.size() && a[i] == '~', tildeB = j < b.size() && b[j] == '~';
+		if (tildeA != tildeB)
+			return tildeA ? -1 : 1;
+		if (i == a.size() || j == b.size())
+			break;
 		if (isdigit((unsigned char)a[i]) && isdigit((unsigned char)b[j])) {
 			while (i < a.size() && a[i] == '0') i++;
 			while (j < b.size() && b[j] == '0') j++;
@@ -55,24 +46,41 @@ NaturalCompare(const std::string& a, const std::string& b)
 
 
 struct Version {
+	std::string epoch = "0";	// Debian's "1:" before the rest outranks all of it
 	std::string major, minor, micro, preRelease;
-	int revision = 0;
+	std::string revision;	// text: Debian's "1+deb12u1" isn't just a number
 };
 
 
-// "major[.minor[.micro]][~preRelease][-revision]"; micro keeps any further dots.
+// "[epoch:]major[.minor[.micro]][~preRelease][-revision]"; micro keeps any further dots.
 static Version
 SplitVersion(std::string s)
 {
 	Version v;
-	size_t dash = s.rfind('-');
+	size_t colon = s.find(':');
+	if (colon != std::string::npos && colon > 0
+			&& s.find_first_not_of("0123456789") == colon) {
+		v.epoch = s.substr(0, colon);
+		s.erase(0, colon + 1);
+	}
+	// "2.0.0-beta": a letter after the only '-' starts a pre-release, like '~'; with
+	// another '-' ("1.0-beta1-1") the last one starts a Debian revision, as in dpkg
+	size_t dash = s.find('-');
+	if (dash != std::string::npos && isalpha((unsigned char)s[dash + 1])
+			&& s.find('-', dash + 1) == std::string::npos) {
+		v.preRelease = s.substr(dash + 1);
+		s.erase(dash);
+		dash = std::string::npos;
+	} else {
+		dash = s.rfind('-');
+	}
 	if (dash != std::string::npos) {
-		v.revision = atoi(s.c_str() + dash + 1);
+		v.revision = s.substr(dash + 1);
 		s.erase(dash);
 	}
 	size_t tilde = s.find('~');
 	if (tilde != std::string::npos) {
-		v.preRelease = s.substr(tilde + 1);
+		v.preRelease = s.substr(tilde + 1) + (v.preRelease.empty() ? "" : "-" + v.preRelease);
 		s.erase(tilde);
 	}
 	size_t dot = s.find('.');
@@ -91,7 +99,9 @@ int
 CompareVersions(const std::string& a, const std::string& b)
 {
 	Version va = SplitVersion(a), vb = SplitVersion(b);
-	int diff = NaturalCompare(va.major, vb.major);
+	int diff = NaturalCompare(va.epoch, vb.epoch);
+	if (diff == 0)
+		diff = NaturalCompare(va.major, vb.major);
 	if (diff == 0)
 		diff = NaturalCompare(va.minor, vb.minor);
 	if (diff == 0)
@@ -103,7 +113,14 @@ CompareVersions(const std::string& a, const std::string& b)
 	diff = NaturalCompare(va.preRelease, vb.preRelease);
 	if (diff != 0)
 		return diff;
-	return va.revision - vb.revision;
+	const std::string &ra = va.revision, &rb = vb.revision;
+	// "1.0.0-beta": a pre-release, before "1.0.0" and every "1.0.0-N" (else order is circular)
+	bool letterA = !ra.empty() && !isdigit((unsigned char)ra[0]);
+	bool letterB = !rb.empty() && !isdigit((unsigned char)rb[0]);
+	if (letterA != letterB)
+		return letterA ? -1 : 1;
+	// none is 0 ("1.0" == "1.0-0"); digits compare as numbers of any length
+	return NaturalCompare(ra.empty() ? "0" : ra, rb.empty() ? "0" : rb);
 }
 
 
@@ -118,10 +135,25 @@ LooksLikeApp(const std::string& name)
 }
 
 
+int
+CompareReleaseVersion(const std::string& installed, const std::string& release)
+{
+	size_t colon = installed.find(':');
+	bool epoch = colon != std::string::npos && colon > 0
+		&& installed.find_first_not_of("0123456789") == colon;
+	if (!epoch || release.find(':') != std::string::npos)
+		return CompareVersions(installed, release);
+	return CompareVersions(installed, installed.substr(0, colon + 1) + release);
+}
+
+
 bool
 Entry::UpdateAvailable() const
 {
-	return !installed.empty() && !available.empty() && CompareVersions(installed, available) < 0;
+	// a forge release's version is from its file name (no epoch); a repository's isn't
+	return !installed.empty() && !available.empty()
+		&& (kind == ForgeApp ? CompareReleaseVersion(installed, available)
+			: CompareVersions(installed, available)) < 0;
 }
 
 
@@ -360,6 +392,19 @@ Stanza(std::istream& in)
 }
 
 
+// Debian's rule for a package name: [a-z0-9][a-z0-9+.-]+
+static bool
+DebianPackageName(const std::string& name)
+{
+	if (name.size() < 2 || !(islower((unsigned char)name[0]) || isdigit((unsigned char)name[0])))
+		return false;
+	for (unsigned char c : name)
+		if (!(islower(c) || isdigit(c) || c == '+' || c == '.' || c == '-'))
+			return false;
+	return true;
+}
+
+
 std::vector<PackageRecord>
 ReadAptPackages(const std::string& text, const std::string& repository)
 {
@@ -373,6 +418,9 @@ ReadAptPackages(const std::string& text, const std::string& repository)
 			continue;
 		PackageRecord r;
 		r.name = f["Package"];
+		// passed to the root helper later: Debian's own name rule, so never an option
+		if (!DebianPackageName(r.name))
+			continue;
 		r.version = f["Version"];
 		r.repository = r.repositoryIdentifier = repository;
 		std::string description = f["Description"];

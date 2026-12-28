@@ -36,6 +36,17 @@ TestJson()
 	CHECK(ParseJson("\"\\ud83d\\ude00\"", j) && j.str == "\xf0\x9f\x98\x80");
 	std::string deep(100, '[');
 	CHECK(!ParseJson(deep, j));
+	// \u takes exactly four hex digits
+	CHECK(ParseJson("\"\\u0041\"", j) && j.str == "A");
+	CHECK(!ParseJson("\"\\u+041\"", j) && !ParseJson("\"\\u0x41\"", j));
+	CHECK(!ParseJson("\"\\u-001\"", j) && !ParseJson("\"\\u 041\"", j));
+	// a lone surrogate half is U+FFFD, and what follows it is read as usual
+	CHECK(ParseJson("\"\\ud83dx\"", j) && j.str == "\xef\xbf\xbdx");
+	CHECK(ParseJson("\"\\ud83d\\u0041\"", j) && j.str == "\xef\xbf\xbd" "A");
+	CHECK(ParseJson("\"\\ude00y\"", j) && j.str == "\xef\xbf\xbdy");
+	// a repeated key: the last value, not both merged
+	CHECK(ParseJson(R"({"a": [1], "a": [2]})", j) && j["a"].items.size() == 1
+		&& j["a"].items[0].str == "2");
 }
 
 
@@ -57,6 +68,22 @@ TestParseSource()
 	CHECK(s.path == "group/sub/proj");
 	CHECK(s.ApiUrl() == "https://gitlab.com/api/v4/projects/group%2Fsub%2Fproj/releases/permalink/latest");
 	CHECK(!ParseSource("ftp://github.com/a/b", s, e));
+	// scheme and host case aside; owner and repo as typed
+	CHECK(ParseSource("https://GitHub.com/Owner/Repo", s, e) && s.kind == Source::GitHub
+		&& s.path == "Owner/Repo" && s.WebUrl() == "https://github.com/Owner/Repo");
+	CHECK(ParseSource("HTTPS://github.com/o/r", s, e) && s.path == "o/r");
+	CHECK(ParseSource("HTTP://GitLab.example.org/g/r", s, e) && s.kind == Source::GitLab
+		&& s.base == "http://gitlab.example.org");
+	// a page inside a GitLab project isn't part of its path
+	CHECK(ParseSource("https://gitlab.com/g/r/tree/main", s, e) && s.path == "g/r");
+	CHECK(ParseSource("https://gitlab.com/g/sub/r/blob/main/README.md", s, e) && s.path == "g/sub/r");
+	CHECK(ParseSource("https://gitlab.com/g/tags", s, e) && s.path == "g/tags");
+	// releases, tags, issues and merge_requests are under /-/ now, so they can be names
+	CHECK(ParseSource("https://gitlab.com/g/releases", s, e) && s.path == "g/releases");
+	CHECK(ParseSource("https://gitlab.com/g/sub/issues", s, e) && s.path == "g/sub/issues");
+	CHECK(ParseSource("https://gitlab.com/g/tags/merge_requests", s, e)
+		&& s.path == "g/tags/merge_requests");
+	CHECK(ParseSource("https://gitlab.com/g/r/-/tags", s, e) && s.path == "g/r");
 	CHECK(!ParseSource("https://github.com/onlyowner", s, e));
 	CHECK(!ParseSource("https://github.com/a/b;rm -rf", s, e));
 	CHECK(!ParseSource("https://github.com/../etc", s, e));
@@ -136,6 +163,13 @@ TestRelease()
 	CHECK(r.date == 1797272147);
 	CHECK(r.assetUrl.find("/download/v0.3.1/") != std::string::npos);
 	CHECK(!ReadRelease(Source::GitHub, github, "arm64", r, e) && e.find("arm64") != std::string::npos);
+	// tags and pages are kept in settings: bounded
+	std::string longTag = std::string(github).replace(std::string(github).find("v0.3.1"), 6,
+		std::string(300, 'v'));
+	CHECK(!ReadRelease(Source::GitHub, longTag, "x86_64", r, e));
+	std::string longPage = std::string(github).replace(std::string(github).find("https://github.com/a/b/releases/tag"),
+		35, "https://github.com/" + std::string(2100, 'a'));
+	CHECK(ReadRelease(Source::GitHub, longPage, "x86_64", r, e) && r.page.empty());
 
 	const char* gitlab = R"({"tag_name": "1.0", "_links": {"self": "https://gitlab.com/g/p/-/releases/1.0"},
 		"assets": {"links": [{"name": "p-1.0-1-x86_64.hpkg", "url": "https://x/1",
@@ -188,6 +222,21 @@ TestRelease()
 		&& r.others[0].url == "https://x/lib" && r.others[0].size == 2636843);
 	CHECK(ReadRelease(Source::GitHub, xine, "x86_64", r, e, "xine-haiku", true));
 	CHECK(r.others.size() == 2 && r.others[1].name == "xine_skins-1-1-any.hpkg");
+	// addresses are kept in settings: plain and bounded, and at most 20 others
+	std::string longUrl = "https://x/" + std::string(2000, 'a');
+	std::string bad = R"({"tag_name": "1", "assets": [
+		{"name": "p-1-1-x86_64.hpkg", "browser_download_url": "https://x/p"},
+		{"name": "q-1-1-any.hpkg", "browser_download_url": "https://x/q r"},
+		{"name": "s-1-1-any.hpkg", "browser_download_url": ")" + longUrl + R"("})";
+	for (int n = 0; n < 25; n++)
+		bad += R"(, {"name": "o)" + std::to_string(n) + R"(-1-1-any.hpkg", "browser_download_url": "https://x/o"})";
+	bad += "]}";
+	CHECK(ReadRelease(Source::GitHub, bad, "x86_64", r, e));
+	CHECK(r.others.size() == 20 && r.others[0].name == "o0-1-1-any.hpkg");
+	CHECK(!ReadRelease(Source::GitHub, R"({"tag_name": "1", "assets": [{"name": "p-1-1-x86_64.hpkg",
+		"browser_download_url": "https://x/a"b"}]})", "x86_64", r, e));
+	CHECK(!ReadRelease(Source::GitHub, R"({"tag_name": "1", "assets": [{"name": "p-1-1-x86_64.hpkg",
+		"browser_download_url": ")" + longUrl + R"("}]})", "x86_64", r, e));
 	CHECK(OtherAssets({"a-1-1-x86_64.hpkg", "a-1-1-any.hpkg", "b-1-1-any.hpkg"}, "x86_64", 0)
 		== std::vector<int>{2});
 	CHECK(OtherAssets({"a_1-1_amd64.deb", "a-dev_1-1_amd64.deb", "liba1_1-1_amd64.deb"},
@@ -232,6 +281,28 @@ TestNeededPackages()
 	// a package that provides what it needs itself needs nothing
 	PackageNeeds self = { "a", {"lib:liba"}, {"lib:liba>=1"} };
 	CHECK(NeededPackages(self, {lib}).empty());
+	// an installed name the release also ships doesn't count: the update's own companion
+	// is taken (xine 0.2 needs xine_lib 2 while xine_lib 1 is installed)
+	PackageNeeds ssl = { "app", {}, {"lib:libssl>=3"} };
+	PackageNeeds sslLib = { "openssl_old", {"lib:libssl = 1.1"}, {} };
+	CHECK(NeededPackages(ssl, {sslLib}) == std::vector<size_t>{0});
+	// the system's own provide wins over an unrelated release package that bundles it:
+	// app_tools isn't an installed package's update, so zlib's lib:libz stands
+	CHECK(NeededPackages(ssl, {sslLib}, {"openssl3", "lib:libssl = 3.0.13"}, {"openssl3"}).empty());
+	PackageNeeds viewer = { "viewer", {}, {"lib:libz"} };
+	PackageNeeds tools = { "app_tools", {"app_tools = 1", "lib:libz = 1.3"}, {} };
+	CHECK(NeededPackages(viewer, {tools}, {"zlib", "lib:libz = 1.3.1"}, {"zlib"}).empty());
+	CHECK(NeededPackages(viewer, {tools}) == std::vector<size_t>{0});
+	CHECK(NeededPackages(ssl, {sslLib}, {"openssl3"}, {"openssl3"}) == std::vector<size_t>{0});
+	CHECK(NeededPackages(app, {plugins, lib}, {"xine_lib", "lib:libxine = 1.0"}, {"xine_lib"})
+		== std::vector<size_t>{1});
+	// what the system has that the release doesn't ship still meets a need: an installed
+	// alternative isn't replaced by the release's copy
+	CHECK(NeededPackages(deb, {debLib}, {"libc6", "libxine-any"}, {"libc6"}).empty());
+	// foo-ng provides foo: a release "foo" isn't its update, so the system's foo stands
+	PackageNeeds needsFoo = { "app", {}, {"foo"} };
+	PackageNeeds foo = { "foo", {}, {} };
+	CHECK(NeededPackages(needsFoo, {foo}, {"foo-ng", "foo"}, {"foo-ng"}).empty());
 }
 
 
@@ -289,6 +360,42 @@ TestRun()
 
 	// Run() with standard input, as pkgman's prompt is answered
 	CHECK(Run({"sh", "-c", "read a; echo got $a"}, out, "n\n") == 0 && out == "got n\n");
+}
+
+
+static void
+TestPlanConfirmation()
+{
+	std::vector<PkgmanChange> plan(1);
+	plan[0].package = "folio";
+	CHECK(PlanNeedsConfirmation("uninstall", plan, {"folio"}));
+	CHECK(!PlanNeedsConfirmation("install", plan, {"folio"}));
+	// an update whose plan uninstalls a package
+	std::vector<PkgmanChange> update = plan;
+	update[0].kind = PkgmanChange::Upgrade;
+	update.push_back(PkgmanChange());
+	update.back().kind = PkgmanChange::Uninstall;
+	update.back().package = "old_lib";
+	CHECK(PlanNeedsConfirmation("update", update, {"folio"}));
+	// a forge release's other package replacing an installed one
+	std::vector<PkgmanChange> forge = plan;
+	forge[0].from = "local file";
+	forge.push_back(PkgmanChange());
+	forge.back().kind = PkgmanChange::Upgrade;
+	forge.back().package = "openssl3";
+	forge.back().from = "repository HaikuPorts";
+	CHECK(!PlanNeedsConfirmation("install", forge, {"folio"}));
+	forge.back().from = "local file";
+	CHECK(PlanNeedsConfirmation("install", forge, {"folio"}));
+	// up to kQuietExtras other packages go ahead without asking
+	for (int i = 0; i < 10; i++) {
+		plan.push_back(PkgmanChange());
+		plan.back().package = "lib" + std::to_string(i);
+	}
+	CHECK(!PlanNeedsConfirmation("install", plan, {"folio"}));
+	plan.push_back(PkgmanChange());
+	plan.back().package = "lib10";
+	CHECK(PlanNeedsConfirmation("install", plan, {"folio"}));
 }
 
 
@@ -438,6 +545,19 @@ TestSearch()
 	CHECK(!ForHaikuOrRenku(P("a/haiku-readme", "Generate tech-themed haiku SVGs", {"haiku"})));
 	CHECK(ForHaikuOrRenku(P("HaikuArchives/BePDF", "BePDF is a PDF viewer.", {"haiku"})));
 	CHECK(ForHaikuOrRenku(P("a/Weather", "A weather app for Haiku", {"haiku"})));
+	// a Haiku topic or owner wins over a word poems and LLMs use
+	CHECK(ForHaikuOrRenku(P("a/chat", "A native Haiku app to chat with an LLM", {"haiku-os"})));
+	CHECK(ForHaikuOrRenku(P("HaikuArchives/gptpart", "GPT partition editor")));
+	CHECK(!ForHaikuOrRenku(P("a/commit-haiku", "Turn your git commit messages to haiku")));
+	CHECK(!ForHaikuOrRenku(P("a/commit-poet", "Haikus for your git commit messages")));
+	CHECK(ForHaikuOrRenku(P("a/git", "A git client for Haiku: stage files, write commit messages, push")));
+	CHECK(!ForHaikuOrRenku(P("a/senryu", "A random generator for haiku and senryu")));
+	CHECK(!ForHaikuOrRenku(P("a/haiku-gen", "Generates a haiku for the day")));
+	CHECK(ForHaikuOrRenku(P("a/gen", "A code generator for Haiku")));
+	// packaging tools that generate things for Haiku aren't poem generators
+	CHECK(ForHaikuOrRenku(P("a/appimage2hpkg", "Generates Haiku packages (hpkg) from AppImages")));
+	CHECK(ForHaikuOrRenku(P("a/recipes", "Tool to generate haiku recipes for HaikuPorts")));
+	CHECK(ForHaikuOrRenku(P("a/skel", "Haiku generator for BeOS-style app skeletons")));
 
 	std::vector<Project> found;
 	std::string e;
@@ -516,15 +636,19 @@ Gzip(const std::string& data)
 // One tar entry: a ustar header (with a checksum) and the data, padded to 512 bytes.
 static std::string
 TarEntry(const std::string& name, const std::string& data, char type = '0',
-	const std::string& prefix = "")
+	const std::string& prefix = "", bool oldGnu = false)
 {
 	char h[512] = {};
 	memcpy(h, name.data(), std::min<size_t>(name.size(), 100));
 	snprintf(h + 100, 8, "%07o", 0644);
 	snprintf(h + 124, 12, "%011o", (unsigned)data.size());
 	h[156] = type;
-	memcpy(h + 257, "ustar", 6);
-	memcpy(h + 263, "00", 2);
+	if (oldGnu)
+		memcpy(h + 257, "ustar  ", 8);
+	else {
+		memcpy(h + 257, "ustar", 6);
+		memcpy(h + 263, "00", 2);
+	}
 	memcpy(h + 345, prefix.data(), prefix.size());
 	memset(h + 148, ' ', 8);
 	unsigned sum = 0;
@@ -552,6 +676,8 @@ TestArchive()
 	CHECK(!Gunzip(gz.substr(0, gz.size() - 4), out, e));	// no length in the trailer
 	CHECK(!Gunzip("not gzip at all", out, e));
 	CHECK(!Gunzip("", out, e));
+	CHECK(!Gunzip(gz, out, e, 1000) && e == "The file is too large." && out.empty());
+	CHECK(Gunzip(gz, out, e, text.size()) && out == text);
 
 	std::string longName = "hicn/" + std::string(120, 'x') + "/icon.hvif";
 	std::string tar = TarEntry("hicn/", "", '5')
@@ -569,7 +695,6 @@ TestArchive()
 		sizes.push_back(size);
 		return true;
 	}));
-	CHECK(paths.size() == 3);
 	CHECK(paths.size() == 3 && paths[0] == "hicn/info.json" && paths[1] == longName
 		&& paths[2] == "hicn/pkg/16.png");
 	CHECK(sizes.size() == 3 && sizes[1] == 4 && sizes[2] == 600);
@@ -584,6 +709,19 @@ TestArchive()
 	CHECK(!ForEachTarFile(bad, [](const std::string&, const char*, size_t) { return true; }));
 	CHECK(!ForEachTarFile(tar.substr(0, 512 * 2 + 100),
 		[](const std::string&, const char*, size_t) { return true; }));
+	// a pax header's path; an old GNU header's prefix field isn't a prefix
+	std::string paxPath = "hicn/" + std::string(150, 'y') + "/64.png";
+	std::string record = " path=" + paxPath + "\n";
+	record = std::to_string(record.size() + 3) + record;
+	paths.clear();
+	CHECK(ForEachTarFile(TarEntry("PaxHeaders/x", "9 a=bcde\n" + record, 'x')
+		+ TarEntry(paxPath.substr(0, 100), "P") + TarEntry("gnu.png", "G", '0', "junk", true)
+		+ std::string(1024, '\0'),
+		[&](const std::string& path, const char*, size_t) {
+			paths.push_back(path);
+			return true;
+		}));
+	CHECK(paths == (std::vector<std::string>{paxPath, "gnu.png"}));
 
 	std::map<std::string, HdsIcon> icons;
 	CHECK(ReadHdsIcons(TarEntry("hicn/info.json", "{}") + TarEntry("hicn/a/icon.hvif", "V")
@@ -641,7 +779,8 @@ TestHds()
 	CHECK(scons.version == "4.11.1" && scons.size == 2);	// "any" counts as the arch
 	packages.clear();
 	CHECK(ReadHdsPackages(kHdsPackages, "riscv64", packages, e));
-	CHECK(packages["medo"].version == "2-1");				// none for the arch: newest
+	// none for the arch: the newest, but never a source package
+	CHECK(packages["medo"].version == "1.0.0~beta1.5-2" && packages["medo"].title == "Medo");
 	CHECK(!ReadHdsPackages("{\"items\": [", "x86_64", packages, e) && !e.empty());
 
 	std::vector<HdsCategory> categories;
@@ -700,6 +839,53 @@ TestVersions()
 	CHECK(CompareVersions("1.2.3.10", "1.2.3.9") > 0);		// micro keeps the dots
 	CHECK(CompareVersions("1.0a", "1.0b") < 0);
 	CHECK(CompareVersions("1.01", "1.1") == 0);
+	// a revision that isn't a number: compared as text, numbers in it as numbers
+	CHECK(CompareVersions("1.0-1+deb12u1", "1.0-1+deb12u2") < 0);
+	CHECK(CompareVersions("1.0-1+deb12u10", "1.0-1+deb12u9") > 0);
+	CHECK(CompareVersions("1.0-1+deb12u1", "1.0-1") > 0);
+	// Debian epochs outrank the rest; a missing one is 0
+	CHECK(CompareVersions("1:1.0-1", "9.0-1") > 0 && CompareVersions("0:1.0-1", "1.0-1") == 0);
+	CHECK(CompareVersions("2:0.1", "10:0.1") < 0);
+	// a .deb's file name leaves the epoch out: the installed one's is taken
+	CHECK(CompareReleaseVersion("1:2.0", "2.1") < 0 && CompareReleaseVersion("1:2.0", "2.0") == 0);
+	CHECK(CompareReleaseVersion("1:2.0", "2:1.0") < 0 && CompareReleaseVersion("2.0", "2.1") < 0);
+	CHECK(CompareVersions("1.0.0-beta", "1.0.0") < 0);
+	CHECK(CompareVersions("1.0.0", "1.0.0-beta") > 0);
+	CHECK(CompareVersions("1.0.0-beta", "1.0.0-rc") < 0);
+	CHECK(CompareVersions("1.0", "1.0-0") == 0);
+	// dpkg: '~' sorts before everything, even the end ("1.0-1~bpo12+1" is a backport of 1.0-1)
+	CHECK(CompareVersions("1.0-1~bpo12+1", "1.0-1") < 0);
+	CHECK(CompareVersions("1.0-1", "1.0-1~bpo12+1") > 0);
+	CHECK(CompareVersions("1.0-1~bpo11+1", "1.0-1~bpo12+1") < 0);
+	// digit revisions past int compare as numbers, not overflowed
+	CHECK(CompareVersions("1.0-3000000000", "1.0-1") > 0);
+	CHECK(CompareVersions("1.0-1", "1.0-3000000000") < 0);
+	CHECK(CompareVersions("1.0-0001", "1.0-1") == 0);
+	// with two '-' the last one starts a Debian revision, as in dpkg: "1.0-beta1-1" is
+	// upstream 1.0-beta1, after 1.0 (so a forge's "2.0.0-beta-1" is after 2.0.0 too)
+	CHECK(CompareVersions("1.0-beta1-1", "1.0-1") > 0);
+	CHECK(CompareVersions("1.0-1", "1.0-beta1-1") < 0);
+	CHECK(CompareVersions("1.0-beta1-1", "1.0-beta1-2") < 0);
+	CHECK(CompareVersions("2.0.0-beta-1", "2.0.0") > 0);
+	CHECK(CompareVersions("2.0.0-beta-1", "2.0.0-rc-1") < 0);
+	CHECK(CompareVersions("2.0.0-rc-1", "2.0.0-rc-2") < 0);
+	CHECK(CompareVersions("2.0.0-rc-2", "2.0.0-1") > 0);
+	CHECK(CompareVersions("r1~beta5_hrev57937-1", "r1~beta5_hrev57937-2") < 0);
+	CHECK(CompareVersions("r1~beta5_hrev57937-1", "r1") < 0);
+	// a letter revision ranks below every empty or numbered one, so order isn't circular
+	CHECK(CompareVersions("1.0.0-rc1", "1.0.0-1") < 0);
+	CHECK(CompareVersions("1.0.0-1", "1.0.0-rc1") > 0);
+	{
+		std::vector<std::string> v = { "1.0.0-2", "1.0.0-rc1", "1.0.0", "1.0.0-beta", "1.0.0-1",
+			"1.0.0-rc2", "1.0.0-1+deb12u1" };
+		for (const std::string& a : v)
+			for (const std::string& b : v)
+				CHECK((CompareVersions(a, b) < 0) == (CompareVersions(b, a) > 0));
+		std::sort(v.begin(), v.end(), [](const std::string& a, const std::string& b) {
+			return CompareVersions(a, b) < 0; });
+		CHECK(v == (std::vector<std::string>{ "1.0.0-beta", "1.0.0-rc1", "1.0.0-rc2", "1.0.0",
+			"1.0.0-1", "1.0.0-1+deb12u1", "1.0.0-2" }));
+	}
 
 	Entry e;
 	CHECK(!e.UpdateAvailable());
@@ -1020,7 +1206,10 @@ TestApt()
 		"Package: artpaint-dbgsym\nVersion: 1\nSection: debug\nDescription: symbols\n\n"
 		"\n"
 		"Package: libsdl3-0\nVersion: 3.2\nSection: libs\n\n"
-		"Package: noversion\n", "VitruvianOS (stable-nightly)");
+		"Package: noversion\n\n"
+		// handed to the root helper: only Debian's names, never an option or other text
+		"Package: -oDPkg::Pre-Invoke::=x\nVersion: 1\n\nPackage: Foo\nVersion: 1\n",
+		"VitruvianOS (stable-nightly)");
 	CHECK(r.size() == 3);
 	CHECK(r[0].name == "artpaint" && r[0].version == "0.0+git20260920-1+vos2+deb13"
 		&& r[0].summary == "Paint program" && r[0].description == "Draws pictures.\n\nWith layers."
@@ -1162,12 +1351,6 @@ TestSpritz()
 	packages.clear();
 	CHECK(!ReadSpritzListing("<html>nothing</html>", packages));
 
-	std::string name, identifier;
-	ReadSpritzRepoInfo("name\t\t\tspritz-depot-x86_64\nvendor\t\"Spritz Depot\"\n"
-		"identifier\t\t\"e1ed6cac-63de-418d-ab36-01e452336d75\"\r\n", name, identifier);
-	CHECK(name == "spritz-depot-x86_64");
-	CHECK(identifier == "e1ed6cac-63de-418d-ab36-01e452336d75");
-
 	// a cichéto
 	SpritzApp folio;
 	std::string error;
@@ -1200,7 +1383,6 @@ TestSpritz()
 
 	// applying it: to Spritz Depot's packages, and to the same project elsewhere
 	SpritzCatalog spritz;
-	spritz.repositoryIdentifier = "e1ed6cac";
 	spritz.apps["folio"] = folio;
 	SpritzApp vlc;
 	vlc.id = "io.github.idumych.vlcreborn";
@@ -1220,8 +1402,7 @@ TestSpritz()
 	repository[0].description = "Folio is a native notebook app in the spirit of OneNote:\n\t"
 		"notebooks, sections and pages";	// shorter, though not in bytes
 	repository[0].description += std::string(folio.description.size(), '\t');
-	repository[0].repository = "Spritz";	// renamed: known by its identifier
-	repository[0].repositoryIdentifier = "e1ed6cac";
+	repository[0].repository = "spritz-depot-x86_64";
 	repository[1].name = "vlc";
 	repository[1].version = "3.0.21-1";
 	repository[1].description = "the HaikuPorts VLC";
@@ -1268,6 +1449,15 @@ TestSpritz()
 			CHECK(e.title == "VLC Reborn" && e.screenshots.size() == 1
 				&& e.screenshots[0].code == "https://x/vlc.png" && e.rating < 0);
 	CHECK(ApplySpritz(catalog, SpritzCatalog(), repository).empty());
+
+	// another repository's packages aren't Spritz's
+	repository.pop_back();
+	catalog = MergeCatalog(repository, {}, hds);
+	applied = ApplySpritz(catalog, spritz, repository);
+	CHECK(applied.count("vlc") == 0);
+	for (const Entry& e : catalog)
+		if (e.name == "vlc")
+			CHECK(e.title == "VLC media player" && e.source == "HaikuPorts");
 }
 
 
@@ -1396,6 +1586,7 @@ main()
 	TestNeededPackages();
 	TestRun();
 	TestPkgmanPlan();
+	TestPlanConfirmation();
 	TestAptPlan();
 	TestSearch();
 	TestDefaults();

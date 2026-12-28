@@ -62,6 +62,9 @@ std::mutex& PackageReadLock();
 
 PackageApp ReadPackageApp(const Installed& package, float size, float smallSize);
 
+// Sets app's icon and smallIcon from the app file at path (nullptr each when not found).
+void ReadAppIcons(const char* path, float size, float smallSize, PackageApp& app);
+
 // An icon from HaikuDepotServer's archive at size x size: the vector icon, else the
 // png nearest the size. nullptr when there's none or it can't be read.
 BBitmap* HdsIconBitmap(const HdsIcon& icon, float size);

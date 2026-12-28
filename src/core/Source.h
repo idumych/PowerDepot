@@ -91,6 +91,7 @@ std::vector<int> OtherAssets(const std::vector<std::string>& names, const std::s
 struct PackageNeeds {
 	std::string name;
 	std::vector<std::string> provides, depends;
+	std::string version;		// "" when unknown
 };
 
 // "lib:libxine>=2" -> "lib:libxine", "libfoo (>= 1.2)" -> "libfoo", "lib:libxine =
@@ -103,8 +104,14 @@ std::vector<std::string> SplitRelations(const std::string& field);
 // Indexes of the others that package needs: those providing (or named like) one of
 // its requirements that neither it nor another chosen one provides, and what those
 // need in turn. Versions aren't compared: pkgman and apt check them when they plan.
+// installedProvides: what the installed system already provides (package names and
+// provides, as resolvables), so a requirement it meets brings nothing along.
+// installedNames: the installed package names alone; a release package named like one
+// updates it, so what it provides replaces that package's provides.
 std::vector<size_t> NeededPackages(const PackageNeeds& package,
-	const std::vector<PackageNeeds>& others);
+	const std::vector<PackageNeeds>& others,
+	const std::vector<std::string>& installedProvides = {},
+	const std::vector<std::string>& installedNames = {});
 
 // Only letters, digits and ._+~- with no leading dot: safe to use as a file name
 // and to pass to pkgman, since asset names come from the network.
@@ -123,3 +130,10 @@ std::string ProjectPackageName(const std::string& project);
 // trailing '/' and ".git" aside. Tells a forge app from a repository package that only
 // shares its package name.
 bool SameProject(const std::string& url, const std::string& address);
+
+// "https://www.GitHub.com/Owner/Repo.git/" -> "github.com/owner/repo": an address
+// without the scheme, "www.", case, a trailing '/' and ".git".
+std::string ProjectKey(const std::string& url);
+
+// GitLab's project id for path in its API: "group/sub/proj" -> "group%2Fsub%2Fproj".
+std::string GitLabId(const std::string& path);

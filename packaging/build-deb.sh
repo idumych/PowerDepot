@@ -40,7 +40,7 @@ rm -rf "$BUILD"
 mkdir -p "$PKG/DEBIAN" "$PKG/system/apps" "$PKG/system/data/deskbar/menu/Applications" \
 	"$PKG/usr/bin" "$PKG/usr/share/$APP_CMD" "$PKG/usr/share/doc/$APP_CMD"
 install -m 0755 "$APP_NAME" "$PKG/system/apps/$APP_NAME"
-ln -s "/system/apps/$APP_NAME" "$PKG/system/data/deskbar/menu/Applications/$APP_NAME"
+ln -s "/system/apps/$APP_NAME" "$PKG/system/data/deskbar/menu/Applications/${DESKBAR_NAME:-$APP_NAME}"
 ln -s "/system/apps/$APP_NAME" "$PKG/usr/bin/$APP_CMD"
 
 # 3. Attributes. dpkg drops xattrs, so they ship on an EMPTY placeholder in a

@@ -2,38 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 #include "ForgeMedia.h"
+#include "Text.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <strings.h>
-
-
-static std::string
-Lower(std::string s)
-{
-	for (char& c : s)
-		c = tolower((unsigned char)c);
-	return s;
-}
-
-
-static bool
-StartsWith(const std::string& s, const char* start)
-{
-	return s.compare(0, strlen(start), start) == 0;
-}
-
-
-static std::string
-GitLabId(const std::string& path)
-{
-	std::string id;
-	for (char c : path)
-		id += c == '/' ? std::string("%2F") : std::string(1, c);
-	return id;
-}
 
 
 std::string
@@ -357,19 +333,19 @@ ReadmeImages(const std::string& readme, const Source& source, bool allowHttp, si
 std::string
 ForgeCacheName(const std::string& address)
 {
-	std::string a = Lower(address);
-	size_t scheme = a.find("://");
-	if (scheme != std::string::npos)
-		a = a.substr(scheme + 3);
-	while (!a.empty() && a.back() == '/')
-		a.pop_back();
-	if (a.size() > 4 && a.compare(a.size() - 4, 4, ".git") == 0)
-		a.resize(a.size() - 4);
+	// '_' escapes everything else, itself included, so two projects never share a name
 	std::string name;
-	for (char c : a)
-		name += isalnum((unsigned char)c) || c == '.' || c == '-' ? c : '_';
-	if (!name.empty() && name[0] == '.')
-		name[0] = '_';
+	for (unsigned char c : ProjectKey(address)) {
+		if (isalnum(c) || c == '-' || (c == '.' && !name.empty()))
+			name += c;
+		else if (c == '_')
+			name += "__";
+		else {
+			char hex[4];
+			snprintf(hex, sizeof(hex), "_%02X", c);
+			name += hex;
+		}
+	}
 	return name;
 }
 

@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -36,6 +37,7 @@
 #include "ForgeMedia.h"
 #include "Packages.h"
 #include "Run.h"
+#include "Work.h"
 
 #ifndef APP_VOS
 using namespace BPackageKit;
@@ -47,7 +49,7 @@ static const size_t kMaxIconSize = 256 * 1024;
 static std::mutex sLock;
 static std::map<std::string, std::vector<std::string>> sScreenshots;	// by address
 static std::set<std::string> sReadmeTried;		// addresses asked for this session
-static std::set<std::string> sPackagesBusy;		// asset names being downloaded or read
+static std::set<std::string> sPackagesBusy;		// kept packages' names being downloaded or read
 
 // the package reads under way, and whether the app is quitting
 static std::condition_variable sReadersDone;
@@ -58,8 +60,13 @@ static std::atomic<bool> sStopping{false};
 static std::string
 Directory()
 {
-	std::string dir = std::string(CacheDirectory().Path()) + "/forge";
-	mkdir(dir.c_str(), 0755);
+	std::string cache = CacheDirectory().Path();
+	std::string dir = cache + "/forge2";
+	if (mkdir(dir.c_str(), 0755) == 0) {
+		// first use: "forge" holds files by names no clean-up matches any more
+		std::string output;
+		Run({ "rm", "-rf", "--", cache + "/forge" }, output);
+	}
 	return dir;
 }
 
@@ -108,20 +115,6 @@ FileSize(const std::string& path)
 {
 	struct stat st;
 	return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) ? st.st_size : -1;
-}
-
-
-// curl's command line, as Work.cpp's: no globbing, and an https address only goes
-// to https addresses, redirects included.
-static std::vector<std::string>
-CurlFor(const std::string& url, std::vector<std::string> options)
-{
-	std::vector<std::string> argv = { "curl", "-g", "-A", kUserAgent };
-	argv.insert(argv.end(), options.begin(), options.end());
-	if (url.compare(0, 8, "https://") == 0)
-		argv.insert(argv.end(), { "--proto", "=https", "--proto-redir", "=https" });
-	argv.push_back(url);
-	return argv;
 }
 
 
@@ -180,12 +173,12 @@ UpdateScreenshots(BMessenger& target, const std::string& address, const Source& 
 		if (!sReadmeTried.insert(address).second)
 			return;
 	}
-	std::vector<std::string> options = { "-sSL", "--max-time", "30",
+	std::vector<std::string> options = { "-A", kUserAgent, "-sSL", "--max-time", "30",
 		"--max-filesize", "1000000", "-w", "\n%{http_code}" };
 	if (source.kind == Source::GitHub)
 		options.insert(options.end(), { "-H", "Accept: application/vnd.github.raw" });
 	std::string readme;
-	if (Run(CurlFor(ReadmeUrl(source), options), readme) != 0)
+	if (Run(Curl(ReadmeUrl(source), options), readme) != 0)
 		return;
 	int code = TakeHttpCode(readme);
 	if (code == 404)
@@ -357,7 +350,27 @@ ReadPackageIcon(const std::string& path, const std::string& dir)
 static std::string
 ReadPackageIcon(const std::string& path, const std::string& dir)
 {
+	// one at a time: every read unpacks into the same deb.tmp (a lock of its own: the
+	// Renku bug PackageReadLock is for doesn't apply here, and dpkg-deb takes seconds)
+	static std::mutex sDebLock;
+	std::lock_guard<std::mutex> reading(sDebLock);
 	std::string temp = dir + "/deb.tmp", output, icon;
+	// a small .deb can unpack to gigabytes (zeros compress well): sizes are listed
+	// first (tar -tv: the 3rd column) and over 64 MB in all isn't unpacked
+	if (Run({ "dpkg-deb", "-c", path }, output) != 0)
+		return icon;
+	long long total = 0;
+	std::istringstream lines(output);
+	std::string line;
+	while (std::getline(lines, line)) {
+		std::istringstream fields(line);
+		std::string mode, owner;
+		long long size = 0;
+		if (fields >> mode >> owner >> size)
+			total += size;
+	}
+	if (total > 64LL * 1024 * 1024)
+		return icon;
 	Run({ "rm", "-rf", temp }, output);
 	if (Run({ "dpkg-deb", "-x", path, temp }, output) == 0) {
 		std::string apps = temp + "/system/apps";
@@ -402,12 +415,14 @@ InstalledAtLeast(const Release& release)
 	static time_t sRead = 0;
 	std::lock_guard<std::mutex> lock(sInstalledLock);
 	if (time(nullptr) - sRead > 60) {
+		// built and freed: not while a package is read (see PackageReadLock)
+		std::lock_guard<std::mutex> heavy(PackageReadLock());
 		sInstalled = InstalledPackages();
 		sRead = time(nullptr);
 	}
 	// that version or a newer one (built locally, say): its own icon shows
 	auto installed = sInstalled.find(release.package);
-	return installed != sInstalled.end() && CompareVersions(
+	return installed != sInstalled.end() && CompareReleaseVersion(
 		installed->second.version, release.version) >= 0;
 }
 
@@ -427,6 +442,7 @@ UpdateIcon(BMessenger& target, const std::string& address, const Release& releas
 	std::string iconName = name + "@" + release.assetName + "@"
 		+ std::to_string(release.size) + ".hvif";
 	std::string iconFile = dir + "/" + iconName;
+	std::string packageName = name + "@" + release.assetName;
 	std::string hvif;
 	if (ReadFile(iconFile, hvif)) {
 		SendIcon(target, address, hvif);	// empty: the package has no icon
@@ -438,40 +454,51 @@ UpdateIcon(BMessenger& target, const std::string& address, const Release& releas
 		return false;		// the installed package's icon shows
 	{
 		std::lock_guard<std::mutex> lock(sLock);
-		if (sStopping || !sPackagesBusy.insert(release.assetName).second)
+		if (sStopping || !sPackagesBusy.insert(packageName).second)
 			return false;
-		sReaders++;
 	}
 
-	std::string package = dir + "/" + release.assetName;
+	std::string package = dir + "/" + packageName;
 	bool have = release.size > 0 && FileSize(package) == release.size;
 	if (!have) {
 		std::string temp = package + ".tmp", output;
-		int status = Run(CurlFor(release.assetUrl, { "-fsSL", "--max-time", "300",
-			"--max-filesize", std::to_string(kMaxPackageSize), "-o", temp }), output);
+		int status = Run(Curl(release.assetUrl, { "-A", kUserAgent, "-fsSL", "--max-time",
+			"300", "--max-filesize", std::to_string(kMaxPackageSize), "-o", temp }), output);
 		long long size = FileSize(temp);
 		have = status == 0 && size > 0 && (release.size == 0 || size == release.size)
 			&& rename(temp.c_str(), package.c_str()) == 0;
 		if (!have)
 			unlink(temp.c_str());
 	}
-	if (have && !sStopping) {
+	// counted only while reading: quitting waits for readers, not for a download
+	bool reading = false;
+	if (have) {
+		std::lock_guard<std::mutex> lock(sLock);
+		reading = !sStopping;
+		sReaders += reading;
+	}
+	if (reading) {
 		hvif = ReadPackageIcon(package, dir);
+		{
+			std::lock_guard<std::mutex> lock(sLock);
+			sReaders--;
+			sReadersDone.notify_all();
+		}
 		// kept for an install (TakeForgePackage) when its size can be checked
 		if (release.size == 0)
 			unlink(package.c_str());
 		if (WriteFile(iconFile, hvif)) {
 			DeleteOthers(dir, name + "@", ".hvif", iconName);
-			DeleteOthers(dir, release.package + "-", ".hpkg", release.assetName);
-			DeleteOthers(dir, release.package + "_", ".deb", release.assetName);
+			DeleteOthers(dir, name + "@" + release.package + "-", ".hpkg", packageName);
+			DeleteOthers(dir, name + "@" + release.package + "_", ".deb", packageName);
+			// downloads cut short by quitting
+			DeleteOthers(dir, name + "@", ".tmp", "");
 		}
 		SendIcon(target, address, hvif);
 	}
 
 	std::lock_guard<std::mutex> lock(sLock);
-	sPackagesBusy.erase(release.assetName);
-	sReaders--;
-	sReadersDone.notify_all();
+	sPackagesBusy.erase(packageName);
 	return false;
 }
 
@@ -488,15 +515,21 @@ ForgeMediaThread(BMessenger target, std::string address, Source source, Release 
 
 
 bool
-TakeForgePackage(const Release& release, const std::string& file)
+TakeForgePackage(const std::string& address, const Release& release, const std::string& file)
 {
 	if (release.size <= 0 || !SafeFileName(release.assetName))
 		return false;
+	// only the package this project's release was read from (UpdateIcon)
+	std::string packageName = ForgeCacheName(address) + "@" + release.assetName;
 	std::lock_guard<std::mutex> lock(sLock);
-	if (sPackagesBusy.count(release.assetName) != 0)
+	if (sPackagesBusy.count(packageName) != 0)
 		return false;
-	std::string package = Directory() + "/" + release.assetName;
-	return FileSize(package) == release.size && rename(package.c_str(), file.c_str()) == 0;
+	std::string package = Directory() + "/" + packageName;
+	if (FileSize(package) != release.size || rename(package.c_str(), file.c_str()) != 0)
+		return false;
+	// rename keeps the download's time: EmptyInstallDirectory goes by it
+	utimes(file.c_str(), nullptr);
+	return true;
 }
 
 

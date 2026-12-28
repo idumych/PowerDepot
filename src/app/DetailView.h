@@ -25,7 +25,7 @@ class StarsView;
 struct DetailState {
 	std::string status;			// "Installing…", an error, or ""
 	bool error = false;
-	bool canInstall = false, canUninstall = false, canOpen = false;
+	bool canInstall = false, canUninstall = false, canOpen = false, canOpenPage = false;
 	const char* installLabel = "Install";	// or "Update"
 	std::string categories;		// the category names, joined
 	std::string note;			// about the versions available, instead of the one
@@ -47,6 +47,7 @@ public:
 
 private:
 	void _ShowScreenshot();
+	void _ForgetScreenshots();
 
 	DetailIcon* fIcon;
 	BStringView* fTitle;
@@ -68,6 +69,6 @@ private:
 	std::string fDescriptionText;	// its description, as shown
 	std::vector<HdsScreenshot> fScreenshots;
 	size_t fShotIndex = 0;
-	std::map<std::string, BBitmap*> fShotCache;	// by code
+	std::map<std::string, BBitmap*> fShotCache;	// by code, the entry's only
 	std::set<std::string> fShotPending;
 };

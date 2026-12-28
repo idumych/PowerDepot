@@ -9,10 +9,7 @@
 
 #include "Packages.h"
 
-#include <AppFileInfo.h>
-#include <Bitmap.h>
 #include <Entry.h>
-#include <File.h>
 #include <Path.h>
 
 #include <dirent.h>
@@ -64,16 +61,6 @@ ReadInstalled(std::vector<PackageRecord>& records, std::map<std::string, Install
 }
 
 
-std::map<std::string, Installed>
-InstalledPackages()
-{
-	std::vector<PackageRecord> records;
-	std::map<std::string, Installed> installed;
-	ReadInstalled(records, installed);
-	return installed;
-}
-
-
 std::string
 HdsArchitecture()
 {
@@ -101,8 +88,11 @@ ReadRepositories(std::vector<PackageRecord>& records, std::vector<Repository>& r
 	static const std::string kLists = "/var/lib/apt/lists/";
 	const std::string end = std::string("_binary-") + POWERUP_ARCH + "_Packages";
 	DIR* dir = opendir(kLists.c_str());
-	if (dir == nullptr)
+	if (dir == nullptr) {
+		uncached.push_back("VitruvianOS");	// never refreshed: the window refreshes once
 		return true;
+	}
+	bool anyList = false;
 	while (dirent* item = readdir(dir)) {
 		// <host>_<path>_dists_<suite>_<component>_binary-<arch>_Packages, compressed as
 		// apt keeps it on V\OS (.lz4)
@@ -111,6 +101,7 @@ ReadRepositories(std::vector<PackageRecord>& records, std::vector<Repository>& r
 		if (dists == std::string::npos || at == std::string::npos
 				|| (at + end.size() < name.size() && name[at + end.size()] != '.'))
 			continue;
+		anyList = true;
 		size_t suiteEnd = name.find('_', dists + 7);
 		std::string origin, suite;
 		for (const char* release : { "_InRelease", "_Release" }) {
@@ -133,6 +124,10 @@ ReadRepositories(std::vector<PackageRecord>& records, std::vector<Repository>& r
 			records.push_back(std::move(record));
 	}
 	closedir(dir);
+	// no lists at all (never refreshed): the window refreshes once, as for Haiku's.
+	// Lists without V\OS's stay so: a refresh wouldn't change that, only ask again
+	if (!anyList)
+		uncached.push_back("VitruvianOS");
 	return true;
 }
 
@@ -150,17 +145,6 @@ ReadPackageApp(const Installed& package, float size, float smallSize)
 	}
 	if (path.empty())
 		return app;
-	BFile file(path.c_str(), B_READ_ONLY);
-	BAppFileInfo info(&file);
-	auto read = [&](float edge) {
-		BBitmap* icon = new BBitmap(BRect(0, 0, edge - 1, edge - 1), B_RGBA32);
-		if (info.InitCheck() != B_OK || info.GetIcon(icon, (icon_size)edge) != B_OK) {
-			delete icon;
-			icon = nullptr;
-		}
-		return icon;
-	};
-	app.icon = read(size);
-	app.smallIcon = read(smallSize);
+	ReadAppIcons(path.c_str(), size, smallSize, app);
 	return app;
 }

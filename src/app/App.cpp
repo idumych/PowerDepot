@@ -2,6 +2,9 @@
 #include <Application.h>
 
 #include "MainWindow.h"
+#include "Work.h"
+
+#include <unistd.h>
 
 static const char* kSignature = "application/x-vnd.idumych-PowerDepot";
 
@@ -12,6 +15,8 @@ public:
 
 	void ReadyToRun() override
 	{
+		// here, not in main: only once this is the one copy running
+		EmptyInstallDirectory();
 		(new MainWindow())->Show();
 	}
 
@@ -34,6 +39,9 @@ public:
 int
 main()
 {
-	App().Run();
-	return 0;
+	// never deleted, and _exit: worker threads still running mustn't find be_app and
+	// the statics they use destroyed (settings are saved in QuitRequested)
+	App* app = new App;
+	app->Run();
+	_exit(0);
 }

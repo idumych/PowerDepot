@@ -45,10 +45,12 @@ struct ReleaseCard {
 		return release.package.empty() ? ProjectPackageName(source.Name()) : release.package;
 	}
 
-	// From a CheckThread answer, with what's installed.
+	// From a CheckInstalledThread answer: takes its icon.
 	ReleaseCard(const Source& s, BMessage* message)
 		: source(s)
 	{
+		message->FindPointer("icon", (void**)&icon);
+		installed = message->GetString("installed", "");
 		error = message->GetString("error", "");
 		if (error.empty()) {
 			release.tag = message->GetString("tag", "");
@@ -59,15 +61,23 @@ struct ReleaseCard {
 			SplitPackageFile(release.assetName, release.package, release.version);
 			ReadReleaseOthers(*message, release);
 		}
-		std::map<std::string, Installed> packages = InstalledPackages();
-		auto found = packages.find(Name());
-		if (found == packages.end())
-			return;
-		installed = found->second.version;
-		if (!release.version.empty())
-			order = CompareVersions(installed, release.version);
-		float size = roundf(42 * Unit());
-		icon = ReadPackageApp(found->second, size, size).icon;
+		if (!installed.empty() && !release.version.empty())
+			order = CompareReleaseVersion(installed, release.version);
+	}
+
+	// Starts the check of source, answered as MSG_CHECKED.
+	static void Check(BMessenger target, const std::string& address, const Source& source)
+	{
+		std::thread(CheckInstalledThread, target, address, source,
+			roundf(42 * Unit())).detach();
+	}
+
+	// For a MSG_CHECKED no card is made from.
+	static void Drop(BMessage* message)
+	{
+		BBitmap* icon = nullptr;
+		if (message->FindPointer("icon", (void**)&icon) == B_OK)
+			delete icon;
 	}
 
 	static float Height()
@@ -292,12 +302,15 @@ public:
 				Source source;
 				std::string error;
 				if (!ParseSource(fAddress->Text(), source, error)) {
+					fLookedUp.clear();
 					fPreview->Set(nullptr, "The latest release shows here.");
 					break;
 				}
+				if (fLookedUp == fAddress->Text())
+					break;	// GitHub allows 60 lookups an hour: not one per pause
+				fLookedUp = fAddress->Text();
 				fPreview->Set(nullptr, "Looking up the latest release" B_UTF8_ELLIPSIS);
-				std::thread(CheckThread, BMessenger(this), std::string(fAddress->Text()),
-					source, Release()).detach();
+				ReleaseCard::Check(BMessenger(this), fLookedUp, source);
 				break;
 			}
 
@@ -307,8 +320,15 @@ public:
 				std::string error;
 				const char* address = message->GetString("address", "");
 				if (strcmp(address, fAddress->Text()) != 0
-					|| !ParseSource(address, source, error))
+					|| !ParseSource(address, source, error)) {
+					// typing back to that address must look it up again
+					if (fLookedUp == address)
+						fLookedUp.clear();
+					ReleaseCard::Drop(message);
 					break;	// an answer for an older address
+				}
+				if (message->HasString("error"))
+					fLookedUp.clear();	// can be tried again
 				fPreview->Set(new ReleaseCard(source, message), "");
 				break;
 			}
@@ -341,6 +361,7 @@ private:
 	PreviewView* fPreview;
 	BCheckBox* fInstallNow;
 	BMessageRunner* fLookup = nullptr;
+	std::string fLookedUp;	// the address last looked up, "" to look it up again
 };
 
 
@@ -482,6 +503,7 @@ public:
 				ResultRow* item = _Selected();
 				fAdd->SetEnabled(item != nullptr);
 				if (item == nullptr) {
+					fPreviewAddress.clear();	// reselecting it looks it up again
 					fPreview->Set(nullptr, "Select a project to see its latest release.");
 					break;
 				}
@@ -489,8 +511,7 @@ public:
 					break;	// the same project after the list was rebuilt
 				fPreviewAddress = item->fProject.source.WebUrl();
 				fPreview->Set(nullptr, "Looking up the latest release" B_UTF8_ELLIPSIS);
-				std::thread(CheckThread, BMessenger(this), fPreviewAddress,
-					item->fProject.source, Release()).detach();
+				ReleaseCard::Check(BMessenger(this), fPreviewAddress, item->fProject.source);
 				break;
 			}
 
@@ -498,8 +519,10 @@ public:
 			{
 				ResultRow* selected = _Selected();
 				const char* address = message->GetString("address", "");
-				if (selected == nullptr || selected->fProject.source.WebUrl() != address)
+				if (selected == nullptr || selected->fProject.source.WebUrl() != address) {
+					ReleaseCard::Drop(message);
 					break;	// an answer for another project
+				}
 				fPreview->Set(new ReleaseCard(selected->fProject.source, message), "");
 				break;
 			}

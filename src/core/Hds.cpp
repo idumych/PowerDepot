@@ -54,6 +54,8 @@ ReadHdsPackages(const std::string& json, const std::string& arch,
 		bool bestForArch = false;
 		for (const Json& v : item["pkgVersions"].items) {
 			const std::string& code = v["architectureCode"].str;
+			if (code == "source")
+				continue;	// a recipe's source package, not the app any system installs
 			bool forArch = code == arch || code == "any";
 			std::string version = VersionString(v);
 			if (best == nullptr || (forArch && !bestForArch)

@@ -1,11 +1,14 @@
 #include "Run.h"
+#include "Text.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <functional>
 #include <sstream>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -62,6 +65,9 @@ RunWith(const std::vector<std::string>& argv, std::string& output, const std::st
 				close(null);
 			}
 		}
+		// kept across exec: if the app quits mid-install, apt or pkgman gets EPIPE
+		// writing its output and carries on, rather than dying half-way through
+		signal(SIGPIPE, SIG_IGN);
 		execvp(args[0], args.data());
 		_exit(127);
 	}
@@ -137,14 +143,23 @@ TakeHttpCode(std::string& output)
 }
 
 
-static std::string
-Trimmed(const std::string& text)
+bool
+PlanNeedsConfirmation(const std::string& verb, const std::vector<PkgmanChange>& changes,
+	const std::vector<std::string>& chosen)
 {
-	size_t start = text.find_first_not_of(" \t\r");
-	if (start == std::string::npos)
-		return "";
-	size_t end = text.find_last_not_of(" \t\r");
-	return text.substr(start, end - start + 1);
+	if (verb == "uninstall")
+		return true;
+	size_t extras = 0;
+	for (const PkgmanChange& change : changes) {
+		if (change.kind == PkgmanChange::Uninstall)
+			return true;
+		bool extra = std::find(chosen.begin(), chosen.end(), change.package) == chosen.end();
+		// a release's other package replacing an installed one: the user says yes
+		if (extra && change.kind == PkgmanChange::Upgrade && change.from == "local file")
+			return true;
+		extras += extra;
+	}
+	return extras > kQuietExtras;
 }
 
 
