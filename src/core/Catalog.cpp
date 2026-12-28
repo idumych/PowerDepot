@@ -202,6 +202,7 @@ MergeCatalog(const std::vector<PackageRecord>& repository,
 		byName[r.name] = std::move(e);
 		chosen[r.name] = &r;
 	}
+	std::map<std::string, const PackageRecord*> newestOffered = chosen;
 	for (const PackageRecord& r : installed) {
 		auto it = byName.find(r.name);
 		if (it == byName.end()) {
@@ -211,6 +212,12 @@ MergeCatalog(const std::vector<PackageRecord>& repository,
 			chosen[r.name] = &r;	// it knows the provides, the repository's doesn't
 		it->second.installed = r.version;
 		it->second.installedUrls = r.urls;
+		// the newest is another vendor's: pkgman installs it only as a file
+		auto offered = newestOffered.find(r.name);
+		const PackageRecord* newest = offered != newestOffered.end() ? offered->second : nullptr;
+		if (newest != nullptr && !r.vendor.empty() && !newest->vendor.empty()
+			&& newest->vendor != r.vendor && !newest->repository.empty())
+			it->second.vendorChangeUrl = newest->fileUrl;
 	}
 
 	std::vector<Entry> entries;

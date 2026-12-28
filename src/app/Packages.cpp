@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Packages.h"
+#include "Text.h"
 
 #include <AppFileInfo.h>
 #include <Architecture.h>
@@ -45,6 +46,7 @@ Record(const BPackageInfo& info)
 	record.version = info.Version().ToString().String();
 	record.summary = info.Summary().String();
 	record.description = info.Description().String();
+	record.vendor = info.Vendor().String();
 	// an "app:NAME" resolvable: the package has an app (HaikuPorts' recipes declare
 	// one for each Deskbar entry)
 	record.providesApp = 0;
@@ -116,6 +118,7 @@ HdsArchitecture()
 struct CacheVisit {
 	std::vector<PackageRecord>* records;
 	std::string repository, identifier;
+	std::string baseUrl;			// the configured one, "" when not http(s)
 	BPackageArchitecture architecture;
 	int priority;
 };
@@ -132,6 +135,8 @@ VisitPackage(void* context, const BPackageInfo& info)
 	record.repository = visit->repository;
 	record.repositoryIdentifier = visit->identifier;
 	record.priority = visit->priority;
+	if (!visit->baseUrl.empty())	// where pkgman downloads it from (a vendor change)
+		record.fileUrl = visit->baseUrl + "/packages/" + info.CanonicalFileName().String();
 	visit->records->push_back(std::move(record));
 	return true;
 }
@@ -176,8 +181,15 @@ ReadRepositories(std::vector<PackageRecord>& records, std::vector<Repository>& r
 		if (roster.GetRepositoryConfig(name, &config) == B_OK
 			&& config.Priority() != BRepositoryConfig::kUnsetPriority)
 			priority = config.Priority();
-		CacheVisit visit = { &records, repository.name, repository.identifier, architecture,
-			priority };
+		std::string baseUrl;
+		if (roster.GetRepositoryConfig(name, &config) == B_OK)
+			baseUrl = config.BaseURL().String();
+		while (!baseUrl.empty() && baseUrl.back() == '/')
+			baseUrl.pop_back();
+		if (!SafeWebUrl(baseUrl))
+			baseUrl.clear();
+		CacheVisit visit = { &records, repository.name, repository.identifier, baseUrl,
+			architecture, priority };
 		cache.GetPackageInfos(VisitPackage, &visit);
 	}
 	return true;

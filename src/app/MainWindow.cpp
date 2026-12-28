@@ -1201,7 +1201,8 @@ MainWindow::AppUpdate(const Entry& entry) const
 	// whether or not it is one (UpdateAll): pkgman update can't get it
 	return entry.UpdateAvailable() && CanInstall(entry)
 		&& (entry.kind == Entry::ForgeApp || entry.desktop
-			|| fLatestRepositoryVersions.count(entry.name) > 0 || InHome(entry));
+			|| fLatestRepositoryVersions.count(entry.name) > 0 || InHome(entry)
+			|| !entry.vendorChangeUrl.empty());
 }
 
 
@@ -1229,7 +1230,7 @@ MainWindow::SystemUpdate(const Entry& entry) const
 	// "pkgman update" without names leaves home's packages alone
 	return entry.UpdateAvailable() && entry.kind != Entry::ForgeApp && !entry.desktop
 		&& fLatestRepositoryVersions.count(entry.name) == 0 && !InHome(entry)
-		&& CanInstall(entry);
+		&& entry.vendorChangeUrl.empty() && CanInstall(entry);
 #endif
 }
 
@@ -1500,6 +1501,19 @@ MainWindow::Install(const Entry& entry)
 		action.text = "Waiting" B_UTF8_ELLIPSIS;
 		action.total = app->release.size;
 		std::thread(ForgeInstallThread, BMessenger(this), run, app->release).detach();
+	} else if (update && !entry.vendorChangeUrl.empty() && SafeFileName(
+			entry.vendorChangeUrl.substr(entry.vendorChangeUrl.rfind('/') + 1))) {
+		// another vendor's package: pkgman takes it only as a file ("Nothing to do"
+		// by name), downloaded first like a forge app's (ForgeInstallThread)
+		Release file;
+		file.assetUrl = entry.vendorChangeUrl;
+		file.assetName = entry.vendorChangeUrl.substr(entry.vendorChangeUrl.rfind('/') + 1);	// safe: above
+		file.package = entry.name;
+		file.version = entry.available;
+		file.size = entry.size;
+		action.text = "Waiting" B_UTF8_ELLIPSIS;
+		action.total = entry.size;
+		std::thread(ForgeInstallThread, BMessenger(this), run, file).detach();
 	} else {
 		// "pkgman install" leaves an installed package as it is: an update is "update"
 		run.AddString("argv", update ? "update" : "install");
@@ -1549,9 +1563,11 @@ MainWindow::UpdateAll()
 		if (!AppUpdate(entry))
 			continue;
 		// a Spritz Depot app with a newer release than its repository too: alone
-		// … and an app installed in home, which needs pkgman's -H
+		// … an app installed in home, which needs pkgman's -H, and another vendor's
+		// newer package, installed from its file
 		(entry.kind == Entry::ForgeApp || fLatestRepositoryVersions.count(entry.name) > 0
-			|| InHome(entry) ? forge : packages).push_back(&entry);
+			|| InHome(entry) || !entry.vendorChangeUrl.empty() ? forge : packages)
+			.push_back(&entry);
 	}
 	for (const Entry* entry : forge)
 		Install(*entry);

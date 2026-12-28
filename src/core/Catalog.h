@@ -24,6 +24,8 @@ struct PackageRecord {
 									// -1 when unknown
 	std::vector<std::string> urls;	// its homepage and source URLs, from its package info
 	std::vector<std::string> copyrights;	// "2015 Markus Himmel", as the package lists them
+	std::string vendor;				// "Haiku Project", "" when unknown (V\OS)
+	std::string fileUrl;			// the package file in its repository, "" when unknown
 };
 
 struct Entry {
@@ -40,6 +42,9 @@ struct Entry {
 									// 1970 UTC): HDS's or the forge release's; 0 when unknown
 	std::string available;			// newest version offered, "" when unknown
 	std::string installed;			// "" when not installed
+	// available is another vendor's package than the installed one's: pkgman won't
+	// update to it by name ("Nothing to do"), only from this file, downloaded
+	std::string vendorChangeUrl;
 	std::vector<std::string> categories;
 	std::vector<HdsScreenshot> screenshots;
 	double rating = -1;

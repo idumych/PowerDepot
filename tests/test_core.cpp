@@ -992,6 +992,25 @@ TestCatalog()
 		CHECK(Find(MergeCatalog({a, b}, {}, {}), "tool")->source == "Alpha");	// newer wins
 	}
 
+	// the newest version is another vendor's: still the update, installed from its file
+	{
+		PackageRecord spritz = Record("basilisk", "52.9.0-4", "Spritz"),
+			mine = Record("basilisk", "52.9.0-3", "");
+		spritz.vendor = "Spritz Depot";
+		spritz.fileUrl = "https://example.org/packages/basilisk-52.9.0-4-x86_64.hpkg";
+		mine.vendor = "Basilisk port";
+		mine.providesApp = 1;	// the installed record is chosen for its provides
+		std::vector<Entry> merged = MergeCatalog({spritz}, {mine}, {});
+		const Entry* b = Find(merged, "basilisk");
+		CHECK(b != nullptr && b->UpdateAvailable() && b->vendorChangeUrl == spritz.fileUrl);
+		spritz.vendor = mine.vendor;
+		merged = MergeCatalog({spritz}, {mine}, {});
+		b = Find(merged, "basilisk");
+		CHECK(b != nullptr && b->UpdateAvailable() && b->vendorChangeUrl.empty());
+		spritz.vendor = "";		// unknown (V\OS): no change of vendor
+		CHECK(Find(MergeCatalog({spritz}, {mine}, {}), "basilisk")->vendorChangeUrl.empty());
+	}
+
 	// apps by their "app:" provides when HaikuDepotServer doesn't know them; the name
 	// guess only without provides
 	{
