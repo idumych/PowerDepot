@@ -1,0 +1,40 @@
+{
+  "name": "Power Depot 1.0.0",
+  "title": [
+    "Your apps,",
+    "and the system too."
+  ],
+  "subtitle": [
+    "Update all now updates Renku OS and Haiku as well,",
+    "and shows you every change before it starts."
+  ],
+  "chips": [
+    ["Renku OS", ".hpkg"],
+    ["VitruvianOS", ".deb"],
+    ["x86_64", "+ arm64"]
+  ],
+  "footer": "GitHub  ·  GitLab  ·  Codeberg  ·  HaikuPorts",
+  "style": "beos",
+  "cards": [
+    {
+      "path": "1.0.0/system-update-available.png",
+      "caption": "Apps and system, one button",
+      "x": 590, "y": 30, "width": 610, "angle": -3
+    },
+    {
+      "path": "1.0.0/update-held-back.png",
+      "caption": "Only updates that can be made",
+      "x": 575, "y": 385, "width": 420, "angle": 2
+    },
+    {
+      "path": "1.0.0/update-the-system.png",
+      "caption": "Every change first",
+      "x": 985, "y": 190, "width": 262, "angle": 3
+    },
+    {
+      "path": "1.0.0/restart-prompt.png",
+      "caption": "Restart when it suits",
+      "x": 885, "y": 508, "width": 330, "angle": -2
+    }
+  ]
+}
