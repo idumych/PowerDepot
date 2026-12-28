@@ -51,6 +51,18 @@ offers Later and Restart. Click Later.
 PASS when: `pkgman search -i -D haiku`, saved to `{p}-system.txt`, shows `haiku` at the
 repository's version, and the header no longer mentions a system update.
 
+### vendor-change
+Steps: on a guest where a package is installed from one vendor and a repository has a
+newer version from another (pd-renku64: basilisk 52.9.0-3, vendor "Basilisk for Haiku
+(unofficial community port)"; Spritz Depot's repository has 52.9.0-4, vendor "Spritz
+Depot": `pkgman update basilisk` says "Nothing to do."), select it in Power Depot: it shows
+"Update available". Click Update; the log shows the package file downloaded from the
+repository, then pkgman's plan "upgrade package basilisk-52.9.0-3 to 52.9.0-4 from local
+file"; confirm if asked.
+PASS when: `ls /boot/system/packages | grep basilisk`, saved to `{p}-vendor.txt`, shows
+`basilisk-52.9.0-4`, and the row no longer says "Update available". N/A on a guest with no
+such package (say which).
+
 ### forge-update
 Steps: File ▸ Add app from a forge…; type `http://<host LAN IP>:8765/test/hello`; wait for the
 preview "hello 1.0.0"; add and install it; check `hello` 1.0.0 is installed. Copy

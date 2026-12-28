@@ -6,6 +6,8 @@ powerdepot (1.0.0-1) unstable; urgency=medium
   * A forge release's package must have the app's name, and one that
     replaces an installed package always asks first; limits on everything
     downloaded; versions with Debian epochs compare right; many fixes.
+  * Haiku and Renku: an update whose newest version comes from another
+    vendor (another repository) installs; before, pkgman said "Nothing to do".
 
  -- idumych <19998719+idumych@users.noreply.github.com>  Mon, 28 Dec 2026 12:00:00 +0000
 
