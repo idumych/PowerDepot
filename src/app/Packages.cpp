@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Packages.h"
+#include "Source.h"
 #include "Text.h"
 
 #include <AppFileInfo.h>
@@ -135,7 +136,8 @@ VisitPackage(void* context, const BPackageInfo& info)
 	record.repository = visit->repository;
 	record.repositoryIdentifier = visit->identifier;
 	record.priority = visit->priority;
-	if (!visit->baseUrl.empty())	// where pkgman downloads it from (a vendor change)
+	// where pkgman downloads it from (a vendor change): a file name safe to save as
+	if (!visit->baseUrl.empty() && SafeFileName(info.CanonicalFileName().String()))
 		record.fileUrl = visit->baseUrl + "/packages/" + info.CanonicalFileName().String();
 	visit->records->push_back(std::move(record));
 	return true;

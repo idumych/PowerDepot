@@ -150,10 +150,10 @@ database in place of the package kit on V\OS.
 | Platform | State |
 |---|---|
 | Haiku R1/beta6, x86_64 | Not tested since 0.2.0, which passed the same checks as Renku there |
-| Renku OS, x86_64 | 1.0.0 tested in QEMU on Renku's x86_64 nightly: the catalog with HaikuDepotServer's data, installing and uninstalling 2048 from HaikuPorts, a system update with Update all, a test app installed and updated from a fake Forgejo server, an update that needs a library from the same release, and the log. The VM's IPv6 was worked around for a Renku bug (RenkuOS/Source#1594) that stops pkgman from downloading from HaikuPorts |
+| Renku OS, x86_64 | 1.0.0 tested in QEMU on Renku's x86_64 nightly: the catalog with HaikuDepotServer's data, installing and uninstalling 2048 from HaikuPorts, a system update with Update all (on an earlier 1.0.0 build), an update from another vendor's repository, a test app installed and updated from a fake Forgejo server, an update that needs a library from the same release, and the log. The VM's IPv6 was worked around for a Renku bug (RenkuOS/Source#1594) that stops pkgman from downloading from HaikuPorts |
 | Renku OS, arm64 | 1.0.0 tested on the Renku arm64 nightly in emulated QEMU (see the release notes for what ran) |
-| VitruvianOS 0.7, amd64 | 1.0.0 tested in QEMU on a 0.7.0 install: V\OS's repository with the Store's icons, installing and uninstalling BeOhms from it (V\OS's password window), a test app installed and updated from a fake Forgejo server, an update that needs a library from the same release, and the log |
-| VitruvianOS 0.7, arm64 | 1.0.0 tested on a 0.7.0 install in emulated arm64 QEMU (see the release notes for what ran) |
+| VitruvianOS 0.7, amd64 | 1.0.0 tested in QEMU on a V\OS 0.7.0 nightly (0.7.0+git302): V\OS's repository with the Store's icons, installing and uninstalling BeOhms from it (V\OS's password window), a test app installed and updated from a fake Forgejo server, an update that needs a library from the same release, and the log |
+| VitruvianOS 0.7, arm64 | 1.0.0 tested on a V\OS 0.7.0 nightly (0.7.0+git302) in emulated arm64 QEMU (see the release notes for what ran) |
 
 ## Licence
 

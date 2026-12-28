@@ -158,10 +158,17 @@ private:
 	// Haiku/Renku: what "pkgman update" would change, so an update it refuses (one an
 	// installed package's dependency holds back) isn't offered
 	std::set<std::string> fSystemPlan;
+	// the updates (name, version) pkgman was asked about: the plan says nothing of a
+	// version that came after (a refresh), which stays offered until the next check
+	std::set<std::pair<std::string, std::string>> fSystemAsked, fSystemAsking;
 	bool fSystemPlanRead = false;	// fSystemPlan is pkgman's (its last check didn't fail)
 	int32 fSystemCheck = 0;			// the latest check started
 	bool fSystemChecking = false;
+	bool fSystemCheckAgain = false;	// asked for while one ran or packages were busy
+	std::string fSystemCheckError;	// why the last check got no plan from pkgman
 	void CheckSystemUpdate();
+	bool PlanCovers(const Entry& entry) const;	// "pkgman update" would update it
+	bool PlanLeavesOut(const Entry& entry) const;
 
 	// icons and apps, by package name
 	std::map<std::string, BBitmap*> fSmallIcons, fLargeIcons;

@@ -667,16 +667,13 @@ MainWindow::Merge()
 	fLatestRepositoryVersions = ApplySpritzLatest(fCatalog, tagVersions);
 	MergeForgeApps(fCatalog, ForgeEntries());
 #ifndef APP_VOS
-	// one rule for the header, Update all, the rows, the details and Show ▸ Updates: a
-	// repository update that pkgman's plan of "pkgman update" leaves out can't be made
-	// (perl, when texinfo needs the old libperl), so it isn't offered
-	if (fSystemPlanRead) {
-		for (Entry& entry : fCatalog) {
-			entry.held = entry.kind != Entry::ForgeApp && entry.UpdateAvailable()
-				&& fSystemPlan.count(entry.name) == 0
-				&& fLatestRepositoryVersions.count(entry.name) == 0 && !InHome(entry)
-				&& entry.vendorChangeUrl.empty();
-		}
+	// one rule for the header, Update all, the rows, the details and Show ▸ Updates: an
+	// update that can't be made isn't offered: one pkgman's plan of "pkgman update" left
+	// out (perl, when texinfo needs the old libperl), or another vendor's package with no
+	// file to install
+	for (Entry& entry : fCatalog) {
+		entry.held = entry.UpdateAvailable() && (PlanLeavesOut(entry)
+			|| (entry.otherVendor && entry.vendorChangeUrl.empty()));
 	}
 #endif
 	fIndex.clear();
@@ -1011,6 +1008,8 @@ MainWindow::UpdateHeader()
 		fSystemNote.clear();	// updated another way since: nothing left to say
 	if (!fSystemNote.empty())
 		add(fSystemNote);
+	if (system > 0 && !fSystemCheckError.empty())
+		add(fSystemCheckError);	// the system updates offered weren't checked
 	if (!fPackagesError.empty())
 		add(fPackagesError);
 #ifdef APP_VOS
@@ -1240,11 +1239,34 @@ MainWindow::SystemUpdate(const Entry& entry) const
 #ifdef APP_VOS
 	return false;
 #else
-	// "pkgman update" without names leaves home's packages alone
-	return fSystemPlan.count(entry.name) > 0 && entry.UpdateAvailable() && entry.kind != Entry::ForgeApp && !entry.desktop
-		&& fLatestRepositoryVersions.count(entry.name) == 0 && !InHome(entry)
-		&& entry.vendorChangeUrl.empty() && CanInstall(entry);
+	// held ones aren't UpdateAvailable(); with no plan read, the update is offered as
+	// the row offers it
+	return entry.UpdateAvailable() && !entry.desktop && PlanCovers(entry) && CanInstall(entry);
 #endif
+}
+
+
+// "pkgman update" without names: the system's repository packages, of their vendor
+bool
+MainWindow::PlanCovers(const Entry& entry) const
+{
+#ifdef APP_VOS
+	return false;
+#else
+	return entry.kind != Entry::ForgeApp && !entry.otherVendor
+		&& fLatestRepositoryVersions.count(entry.name) == 0 && !InHome(entry);
+#endif
+}
+
+
+// pkgman was asked about this version (the last check, which didn't fail) and its plan
+// left it out: the update can't be made now
+bool
+MainWindow::PlanLeavesOut(const Entry& entry) const
+{
+	return fSystemPlanRead && PlanCovers(entry)
+		&& fSystemAsked.count({ entry.name, entry.available }) > 0
+		&& fSystemPlan.count(entry.name) == 0;
 }
 
 
@@ -1498,6 +1520,26 @@ MainWindow::Install(const Entry& entry)
 	Begin(key, update ? "Updating" : "Installing", "");
 	Action& action = fActions[key];
 	fNotices.erase(key);
+	if (update && entry.otherVendor) {
+		// the same name from another vendor may be another program (GNU hello for a
+		// forge app's hello): the user checks it first, even in Update all and through
+		// a Spritz Depot release, as for a forge release that replaces an installed package
+		std::string from, to;
+		for (const PackageRecord& record : fInstalledRecords)
+			if (record.name == entry.name)
+				from = record.vendor;
+		for (const PackageRecord& record : fRepository)
+			if (record.name == entry.name && record.version == entry.available
+				&& record.vendor != from)
+				to = record.vendor;
+		if (from.empty())
+			from = "another vendor";
+		if (to.empty())
+			to = "another vendor";
+		run.AddBool("confirm", true);
+		run.AddString("note", ("This replaces the installed package from " + from
+			+ " with " + to + "'s package of the same name: check it's the same program.").c_str());
+	}
 	auto repositoryVersion = fLatestRepositoryVersions.find(entry.name);
 	const SpritzApp* spritzApp = fSpritz.Find(entry.name);
 	SpritzReleaseInstall release;
@@ -1766,6 +1808,21 @@ void
 MainWindow::CheckSystemUpdate()
 {
 #ifndef APP_VOS
+	// one at a time, and not while packages are being changed: each holds pkgman's lock
+	// (and refreshes the repositories), so installs would wait behind them
+	bool busy = std::any_of(fActions.begin(), fActions.end(),
+		[](const auto& action) { return action.second.busy; });
+	if (fSystemChecking || busy) {
+		fSystemCheckAgain = true;
+		return;
+	}
+	fSystemCheckAgain = false;
+	fSystemAsking.clear();
+	for (const Entry& entry : fCatalog) {
+		// held ones too: asked again, they may be updatable now
+		if ((entry.held || entry.UpdateAvailable()) && PlanCovers(entry))
+			fSystemAsking.insert({ entry.name, entry.available });
+	}
 	BMessage run;
 	run.AddString("argv", "update");
 	run.AddBool("check", true);
@@ -1782,7 +1839,7 @@ MainWindow::MaybeNotify()
 	// which packages are apps comes from HaikuDepotServer: guessed from the names
 	// until then, which counts libraries and tools too
 	if (fNotified || !fPackagesLoaded || !fHdsReceived || fLaunchChecks > 0 || fRefreshing
-		|| fMergePending || fSystemChecking) {
+		|| fMergePending || fSystemChecking || fSystemCheckAgain) {
 		return;
 	}
 	fNotified = true;
@@ -1906,14 +1963,20 @@ MainWindow::MessageReceived(BMessage* message)
 					break;		// a newer check is running
 				fSystemChecking = false;
 				fSystemPlan.clear();
-				// pkgman failed (no plan): nothing is held back, and no system update
-				// is offered, as SoftwareUpdater would
-				fSystemPlanRead = message->GetString("error", nullptr) == nullptr;
+				fSystemAsked = fSystemAsking;
+				// pkgman failed (no plan): nothing is held back and updates are offered
+				// as before; the header says why if one is then tried and fails
+				const char* error = message->GetString("error", nullptr);
+				fSystemPlanRead = error == nullptr;
+				fSystemCheckError = error != nullptr
+					? std::string("pkgman couldn't plan the updates: ") + error : "";
 				for (const PkgmanChange& change : PlanChanges(*message)) {
 					if (change.kind != PkgmanChange::Uninstall)
 						fSystemPlan.insert(change.package);
 				}
 				Merge();
+				if (fSystemCheckAgain)
+					CheckSystemUpdate();
 				MaybeNotify();
 				break;
 			}
@@ -1935,7 +1998,7 @@ MainWindow::MessageReceived(BMessage* message)
 			const char* name;
 			for (int32 i = 0; message->FindString("name", i, &name) == B_OK; i++)
 				names.push_back(name);
-			if (!message->GetBool("system")
+			if (!message->GetBool("system") && !message->GetBool("confirm")
 				&& !PlanNeedsConfirmation(message->GetString("verb", ""), changes, names)) {
 				ApplyPlan(*message);
 				break;
@@ -2093,8 +2156,8 @@ MainWindow::MessageReceived(BMessage* message)
 				fRefreshing = true;
 				std::thread(PackagesThread, BMessenger(this), true, true).detach();
 			}
-			CheckSystemUpdate();
 			Merge();
+			CheckSystemUpdate();	// asks about the versions this merge shows
 			MaybeNotify();
 			break;
 		}
@@ -2124,8 +2187,8 @@ MainWindow::MessageReceived(BMessage* message)
 				} else
 					++it;
 			}
-			CheckSystemUpdate();
 			Merge();
+			CheckSystemUpdate();
 			MaybeAskRestart();
 			break;
 		}

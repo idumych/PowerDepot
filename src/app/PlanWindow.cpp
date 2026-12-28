@@ -110,6 +110,9 @@ public:
 				Append((line + "\n").c_str(), warn ? bad : text, false);
 			}
 		};
+		// why this needs a look (another vendor's package of the same name)
+		if (const char* note = plan.GetString("note", nullptr))
+			Append((std::string(note) + "\n").c_str(), bad, true);
 		section("Uninstalls", removals, false);
 		section("Also uninstalls", others, true);
 		section("Installs", installs, false);
@@ -144,9 +147,9 @@ public:
 				.Add(cancel)
 				.Add(ok)
 			.End();
-		// an uninstall that takes others along: Cancel is the default, so a stray
-		// Enter doesn't remove them
-		(others.empty() ? ok : cancel)->MakeDefault(true);
+		// an uninstall that takes others along, or another vendor's package: Cancel is
+		// the default, so a stray Enter doesn't go ahead
+		(others.empty() && !plan.HasString("note") ? ok : cancel)->MakeDefault(true);
 		ResizeToPreferred();
 		CenterIn(parent->Frame());
 	}

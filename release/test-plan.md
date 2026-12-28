@@ -69,7 +69,8 @@ newer version from another (pd-renku64: basilisk 52.9.0-3, vendor "Basilisk for 
 Depot": `pkgman update basilisk` says "Nothing to do."), select it in Power Depot: it shows
 "Update available". Click Update; the log shows the package file downloaded from the
 repository, then pkgman's plan "upgrade package basilisk-52.9.0-3 to 52.9.0-4 from local
-file"; confirm if asked.
+file". The confirmation always appears, says which vendor's package replaces which, and has
+Cancel as its default button; click Update in it. Update all shows the same window.
 PASS when: `ls /boot/system/packages | grep basilisk`, saved to `{p}-vendor.txt`, shows
 `basilisk-52.9.0-4`, and the row no longer says "Update available". N/A on a guest with no
 such package (say which).

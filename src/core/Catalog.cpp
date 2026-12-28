@@ -190,6 +190,14 @@ MergeCatalog(const std::vector<PackageRecord>& repository,
 {
 	std::map<std::string, Entry> byName;
 	std::map<std::string, const PackageRecord*> chosen;		// the record each entry is from
+	// the newest version each vendor offers of each name: a vendor change only when
+	// another vendor's is strictly newer than the installed one's vendor's
+	std::map<std::pair<std::string, std::string>, std::string> newestByVendor;
+	for (const PackageRecord& r : repository) {
+		std::string& newest = newestByVendor[{ r.name, r.vendor }];
+		if (newest.empty() || CompareVersions(r.version, newest) > 0)
+			newest = r.version;
+	}
 	for (const PackageRecord& r : repository) {
 		auto it = byName.find(r.name);
 		if (it != byName.end()) {
@@ -216,8 +224,14 @@ MergeCatalog(const std::vector<PackageRecord>& repository,
 		auto offered = newestOffered.find(r.name);
 		const PackageRecord* newest = offered != newestOffered.end() ? offered->second : nullptr;
 		if (newest != nullptr && !r.vendor.empty() && !newest->vendor.empty()
-			&& newest->vendor != r.vendor && !newest->repository.empty())
-			it->second.vendorChangeUrl = newest->fileUrl;
+			&& newest->vendor != r.vendor && !newest->repository.empty()) {
+			auto same = newestByVendor.find({ r.name, r.vendor });
+			if (same == newestByVendor.end()
+				|| CompareVersions(newest->version, same->second) > 0) {
+				it->second.otherVendor = true;
+				it->second.vendorChangeUrl = newest->fileUrl;	// "" when it can't be fetched
+			}
+		}
 	}
 
 	std::vector<Entry> entries;

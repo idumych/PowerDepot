@@ -326,6 +326,9 @@ DetailView::Set(const Entry* entry, const DetailState& state)
 	};
 	if (!entry->installed.empty() && entry->UpdateAvailable() && state.note.empty())
 		add("Installed " + entry->installed + ", " + entry->available + " available");
+	else if (entry->held && entry->otherVendor)
+		add("Installed " + entry->installed + ", " + entry->available
+			+ " only from another vendor, which can't be downloaded");
 	else if (entry->held)
 		add("Installed " + entry->installed + ", " + entry->available
 			+ " held back by another package");

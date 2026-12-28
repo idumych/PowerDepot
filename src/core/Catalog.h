@@ -59,6 +59,9 @@ struct Entry {
 	// Haiku/Renku: pkgman's own plan leaves this update out (an installed package needs
 	// the version installed), so it isn't offered: UpdateAvailable() is false
 	bool held = false;
+	// the newest version is only another vendor's package of the same name (it may be
+	// another program): pkgman takes it only as a file, vendorChangeUrl
+	bool otherVendor = false;
 
 	bool UpdateAvailable() const;	// installed, older than available, and not held
 };

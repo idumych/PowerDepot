@@ -1017,6 +1017,22 @@ TestCatalog()
 		CHECK(b != nullptr && b->UpdateAvailable() && b->vendorChangeUrl.empty());
 		spritz.vendor = "";		// unknown (V\OS): no change of vendor
 		CHECK(Find(MergeCatalog({spritz}, {mine}, {}), "basilisk")->vendorChangeUrl.empty());
+		// the installed vendor offers the same version too: a plain update, not a change
+		spritz.vendor = "Spritz Depot";
+		PackageRecord port = Record("basilisk", "52.9.0-4", "Port");
+		port.vendor = mine.vendor;
+		port.fileUrl = "https://example.org/port/basilisk-52.9.0-4-x86_64.hpkg";
+		merged = MergeCatalog({spritz, port}, {mine}, {});
+		b = Find(merged, "basilisk");
+		CHECK(b != nullptr && b->UpdateAvailable() && !b->otherVendor && b->vendorChangeUrl.empty());
+		// … an older one: still the change, to the other vendor's newer one
+		port.version = "52.9.0-3";
+		merged = MergeCatalog({spritz, port}, {mine}, {});
+		b = Find(merged, "basilisk");
+		CHECK(b != nullptr && b->otherVendor && b->vendorChangeUrl == spritz.fileUrl);
+		// no file to fetch: still another vendor's (held back in the app, not "updated")
+		spritz.fileUrl = "";
+		CHECK(Find(MergeCatalog({spritz}, {mine}, {}), "basilisk")->otherVendor);
 	}
 
 	// apps by their "app:" provides when HaikuDepotServer doesn't know them; the name

@@ -7,7 +7,8 @@ powerdepot (1.0.0-1) unstable; urgency=medium
     replaces an installed package always asks first; limits on everything
     downloaded; versions with Debian epochs compare right; many fixes.
   * Haiku and Renku: an update whose newest version comes from another
-    vendor (another repository) installs; before, pkgman said "Nothing to do".
+    vendor (another repository) installs, after a window naming both vendors;
+    before, pkgman said "Nothing to do".
   * Haiku and Renku: an update is offered only when pkgman would make it: one
     an installed package holds back says "Update held back", everywhere.
   * Installing or updating an app that would also upgrade other installed
