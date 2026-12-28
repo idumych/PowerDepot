@@ -898,6 +898,9 @@ TestVersions()
 	CHECK(!e.UpdateAvailable());	// nothing offered
 	e.available = "1.0-2";
 	CHECK(e.UpdateAvailable());
+	e.held = true;
+	CHECK(!e.UpdateAvailable());	// pkgman's plan leaves it out
+	e.held = false;
 	e.available = "1.0-1";
 	CHECK(!e.UpdateAvailable());
 	e.installed = "1.1-1";

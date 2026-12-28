@@ -326,6 +326,9 @@ DetailView::Set(const Entry* entry, const DetailState& state)
 	};
 	if (!entry->installed.empty() && entry->UpdateAvailable() && state.note.empty())
 		add("Installed " + entry->installed + ", " + entry->available + " available");
+	else if (entry->held)
+		add("Installed " + entry->installed + ", " + entry->available
+			+ " held back by another package");
 	else if (!entry->installed.empty())
 		add("Installed " + entry->installed);
 	else if (state.note.empty())

@@ -151,7 +151,7 @@ bool
 Entry::UpdateAvailable() const
 {
 	// a forge release's version is from its file name (no epoch); a repository's isn't
-	return !installed.empty() && !available.empty()
+	return !held && !installed.empty() && !available.empty()
 		&& (kind == ForgeApp ? CompareReleaseVersion(installed, available)
 			: CompareVersions(installed, available)) < 0;
 }

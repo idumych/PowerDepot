@@ -51,6 +51,17 @@ offers Later and Restart. Click Later.
 PASS when: `pkgman search -i -D haiku`, saved to `{p}-system.txt`, shows `haiku` at the
 repository's version, and the header no longer mentions a system update.
 
+### held-update
+Steps: on a guest where `echo n | pkgman update` says "Nothing to do." although a repository
+has a newer version of an installed package (pd-renku-arm64: perl 5.42.2-1 installed,
+RenkuOSPorts has 5.44.0-1, held back because texinfo needs libperl 5.42.2), start Power
+Depot and wait for the catalog. Show ▸ Updates doesn't list it; with Show ▸ Installed,
+search for it and select it.
+PASS when: the header says "Everything is up to date" (or counts only other updates), Update
+all is disabled when nothing else is updatable, the package's row says "Update held back",
+its details say "… held back by another package" and Install is disabled; screenshot
+`{p}-held.png`. N/A on a guest with no held-back package (say which).
+
 ### vendor-change
 Steps: on a guest where a package is installed from one vendor and a repository has a
 newer version from another (pd-renku64: basilisk 52.9.0-3, vendor "Basilisk for Haiku

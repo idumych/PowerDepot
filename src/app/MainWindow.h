@@ -158,6 +158,7 @@ private:
 	// Haiku/Renku: what "pkgman update" would change, so an update it refuses (one an
 	// installed package's dependency holds back) isn't offered
 	std::set<std::string> fSystemPlan;
+	bool fSystemPlanRead = false;	// fSystemPlan is pkgman's (its last check didn't fail)
 	int32 fSystemCheck = 0;			// the latest check started
 	bool fSystemChecking = false;
 	void CheckSystemUpdate();

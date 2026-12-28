@@ -56,7 +56,11 @@ struct Entry {
 	std::vector<std::string> urls;			// the repository package's URLs
 	std::vector<std::string> installedUrls;	// the installed package's URLs
 
-	bool UpdateAvailable() const;	// installed and older than available
+	// Haiku/Renku: pkgman's own plan leaves this update out (an installed package needs
+	// the version installed), so it isn't offered: UpdateAvailable() is false
+	bool held = false;
+
+	bool UpdateAvailable() const;	// installed, older than available, and not held
 };
 
 // Haiku's version order, as BPackageVersion::Compare(): major.minor.micro compared

@@ -666,6 +666,19 @@ MainWindow::Merge()
 		tagVersions[package] = TagVersion(tag);
 	fLatestRepositoryVersions = ApplySpritzLatest(fCatalog, tagVersions);
 	MergeForgeApps(fCatalog, ForgeEntries());
+#ifndef APP_VOS
+	// one rule for the header, Update all, the rows, the details and Show ▸ Updates: a
+	// repository update that pkgman's plan of "pkgman update" leaves out can't be made
+	// (perl, when texinfo needs the old libperl), so it isn't offered
+	if (fSystemPlanRead) {
+		for (Entry& entry : fCatalog) {
+			entry.held = entry.kind != Entry::ForgeApp && entry.UpdateAvailable()
+				&& fSystemPlan.count(entry.name) == 0
+				&& fLatestRepositoryVersions.count(entry.name) == 0 && !InHome(entry)
+				&& entry.vendorChangeUrl.empty();
+		}
+	}
+#endif
 	fIndex.clear();
 	for (size_t i = 0; i < fCatalog.size(); i++) {
 		fIndex[Key(fCatalog[i])] = i;
@@ -1304,6 +1317,10 @@ MainWindow::StatusText(const Entry& entry, int& kind) const
 		kind = UpdateStatus;
 		return "Update available";
 	}
+	if (entry.held) {
+		kind = InstalledStatus;
+		return "Update held back";
+	}
 	if (entry.kind == Entry::ForgeApp && !entry.available.empty()
 		&& CompareReleaseVersion(entry.installed, entry.available) > 0) {
 		kind = NewerStatus;
@@ -1889,12 +1906,14 @@ MainWindow::MessageReceived(BMessage* message)
 					break;		// a newer check is running
 				fSystemChecking = false;
 				fSystemPlan.clear();
-				// an error (pkgman failed): nothing offered, as SoftwareUpdater would
+				// pkgman failed (no plan): nothing is held back, and no system update
+				// is offered, as SoftwareUpdater would
+				fSystemPlanRead = message->GetString("error", nullptr) == nullptr;
 				for (const PkgmanChange& change : PlanChanges(*message)) {
 					if (change.kind != PkgmanChange::Uninstall)
 						fSystemPlan.insert(change.package);
 				}
-				UpdateHeader();
+				Merge();
 				MaybeNotify();
 				break;
 			}
