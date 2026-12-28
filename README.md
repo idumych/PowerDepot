@@ -134,6 +134,10 @@ On VitruvianOS 0.7 with `vos-dev` and `vos-buildtools` (`pkg-config vos`), the s
 `make`; elsewhere, `. <sdk>/env.sh` from `tools/vos-sdk/make-sdk.sh` first, and
 `sh packaging/build-deb.sh` builds the `.deb` (the release ones are built in CI, `deb.yml`).
 
+The release `.hpkg`s, x86_64 and arm64, are cross-built in CI on Linux against Renku's
+own packages (`hpkg.yml`): by hand, `sh tools/haiku-cross/make-sysroot.sh x86_64 <dir>`
+(or `arm64`), `. <dir>/env.sh`, then `sh packaging/build-hpkg-cross.sh`.
+
 The portable core (`src/core`: HaikuDepotServer's data, gzip and tar, the merged
 catalog and its filters, forge releases) has no Haiku headers and is tested on the
 host; `src/app` is the Haiku interface, with `src/app/PackagesVos.cpp` reading dpkg's

@@ -384,9 +384,14 @@ TestPlanConfirmation()
 	forge.back().kind = PkgmanChange::Upgrade;
 	forge.back().package = "openssl3";
 	forge.back().from = "repository HaikuPorts";
-	CHECK(!PlanNeedsConfirmation("install", forge, {"folio"}));
+	CHECK(PlanNeedsConfirmation("install", forge, {"folio"}));
 	forge.back().from = "local file";
 	CHECK(PlanNeedsConfirmation("install", forge, {"folio"}));
+	// a package the user chose, upgraded alone: no question
+	std::vector<PkgmanChange> chosen = forge;
+	chosen.pop_back();
+	chosen[0].kind = PkgmanChange::Upgrade;
+	CHECK(!PlanNeedsConfirmation("update", chosen, {"folio"}));
 	// up to kQuietExtras other packages go ahead without asking
 	for (int i = 0; i < 10; i++) {
 		plan.push_back(PkgmanChange());

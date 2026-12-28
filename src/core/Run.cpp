@@ -155,7 +155,8 @@ PlanNeedsConfirmation(const std::string& verb, const std::vector<PkgmanChange>& 
 			return true;
 		bool extra = std::find(chosen.begin(), chosen.end(), change.package) == chosen.end();
 		// a release's other package replacing an installed one: the user says yes
-		if (extra && change.kind == PkgmanChange::Upgrade && change.from == "local file")
+		// … or any other installed package upgraded (V\OS: vos, which ends the session)
+		if (extra && change.kind == PkgmanChange::Upgrade)
 			return true;
 		extras += extra;
 	}

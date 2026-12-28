@@ -1,6 +1,6 @@
 # Power Depot: finds, installs and updates apps from the system's repositories,
 # HaikuDepotServer and forge releases on Haiku/Renku, and from forge releases on V\OS.
-#   make        -> ./PowerDepot (on Haiku or Renku; HAIKU_CROSS=1 cross-builds arm64;
+#   make        -> ./PowerDepot (on Haiku or Renku; HAIKU_CROSS=1 cross-builds x86_64 or arm64;
 #                  on V\OS, or with tools/vos-sdk's env.sh: pkg-config vos)
 #   make test   -> host-side unit tests (any OS)
 
@@ -26,9 +26,9 @@ LIBS     := -lbe -lpackage -lcolumnlistview -ltranslation -lz
 RESOURCES = rc -o obj/$(NAME).rsrc $(RDEF) && xres -o $@ obj/$(NAME).rsrc
 
 ifneq ($(HAIKU_CROSS),)
-  # . <work>/env.sh from tools/haiku-arm64/make-sysroot.sh first
+  # . <work>/env.sh from tools/haiku-cross/make-sysroot.sh (x86_64 or arm64) first
   override CXXFLAGS += $(HAIKU_CROSS_CFLAGS)
-  PRIVATE := $(HAIKU_ARM64_SYSROOT)/develop/headers/private
+  PRIVATE := $(HAIKU_CROSS_SYSROOT)/develop/headers/private
   override LDFLAGS  += $(HAIKU_CROSS_LDFLAGS)
 else ifeq ($(shell uname -s),Haiku)
 else ifeq ($(shell pkg-config --exists vos 2>/dev/null && echo yes),yes)

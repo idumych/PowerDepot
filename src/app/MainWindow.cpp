@@ -1228,7 +1228,7 @@ MainWindow::SystemUpdate(const Entry& entry) const
 	return false;
 #else
 	// "pkgman update" without names leaves home's packages alone
-	return entry.UpdateAvailable() && entry.kind != Entry::ForgeApp && !entry.desktop
+	return fSystemPlan.count(entry.name) > 0 && entry.UpdateAvailable() && entry.kind != Entry::ForgeApp && !entry.desktop
 		&& fLatestRepositoryVersions.count(entry.name) == 0 && !InHome(entry)
 		&& entry.vendorChangeUrl.empty() && CanInstall(entry);
 #endif
@@ -1746,12 +1746,26 @@ MainWindow::AskRestart()
 
 
 void
+MainWindow::CheckSystemUpdate()
+{
+#ifndef APP_VOS
+	BMessage run;
+	run.AddString("argv", "update");
+	run.AddBool("check", true);
+	run.AddInt32("checkId", ++fSystemCheck);
+	fSystemChecking = true;
+	std::thread(PlanThread, BMessenger(this), run).detach();
+#endif
+}
+
+
+void
 MainWindow::MaybeNotify()
 {
 	// which packages are apps comes from HaikuDepotServer: guessed from the names
 	// until then, which counts libraries and tools too
 	if (fNotified || !fPackagesLoaded || !fHdsReceived || fLaunchChecks > 0 || fRefreshing
-		|| fMergePending) {
+		|| fMergePending || fSystemChecking) {
 		return;
 	}
 	fNotified = true;
@@ -1870,6 +1884,20 @@ MainWindow::MessageReceived(BMessage* message)
 
 		case MSG_PLAN:
 		{
+			if (message->GetBool("check")) {
+				if (message->GetInt32("checkId", 0) != fSystemCheck)
+					break;		// a newer check is running
+				fSystemChecking = false;
+				fSystemPlan.clear();
+				// an error (pkgman failed): nothing offered, as SoftwareUpdater would
+				for (const PkgmanChange& change : PlanChanges(*message)) {
+					if (change.kind != PkgmanChange::Uninstall)
+						fSystemPlan.insert(change.package);
+				}
+				UpdateHeader();
+				MaybeNotify();
+				break;
+			}
 			bool system = message->GetBool("system");
 			if (const char* error = message->GetString("error", nullptr)) {
 				if (system)		// its rows are often hidden (Show ▸ Apps): the header says it
@@ -2046,6 +2074,7 @@ MainWindow::MessageReceived(BMessage* message)
 				fRefreshing = true;
 				std::thread(PackagesThread, BMessenger(this), true, true).detach();
 			}
+			CheckSystemUpdate();
 			Merge();
 			MaybeNotify();
 			break;
@@ -2076,6 +2105,7 @@ MainWindow::MessageReceived(BMessage* message)
 				} else
 					++it;
 			}
+			CheckSystemUpdate();
 			Merge();
 			MaybeAskRestart();
 			break;

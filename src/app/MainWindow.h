@@ -155,6 +155,12 @@ private:
 	std::string fPackagesError, fRefreshError, fHdsError;
 	std::string fSystemNote;		// how the last system update ended, if not well
 	std::set<std::string> fSystemKeys;	// the keys of a running system update
+	// Haiku/Renku: what "pkgman update" would change, so an update it refuses (one an
+	// installed package's dependency holds back) isn't offered
+	std::set<std::string> fSystemPlan;
+	int32 fSystemCheck = 0;			// the latest check started
+	bool fSystemChecking = false;
+	void CheckSystemUpdate();
 
 	// icons and apps, by package name
 	std::map<std::string, BBitmap*> fSmallIcons, fLargeIcons;

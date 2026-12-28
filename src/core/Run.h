@@ -41,8 +41,8 @@ struct PkgmanChange {
 const size_t kQuietExtras = 10;
 
 // Whether a plan needs the user's yes: always to uninstall; to install or update,
-// when it uninstalls anything, replaces an installed package the user didn't choose
-// with a downloaded file, or brings more than kQuietExtras other packages along.
+// when it uninstalls anything, upgrades an installed package the user didn't choose,
+// or brings more than kQuietExtras other packages along.
 // chosen: the packages the user asked for.
 bool PlanNeedsConfirmation(const std::string& verb, const std::vector<PkgmanChange>& changes,
 	const std::vector<std::string>& chosen);
