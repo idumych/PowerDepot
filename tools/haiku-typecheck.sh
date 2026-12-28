@@ -43,6 +43,7 @@ INC=""
 for d in ${TYPECHECK_INCLUDES:-}; do INC="$INC -I$ROOT/$d"; done
 INC="$INC -I$H"
 for d in "$H"/os "$H"/os/*/; do INC="$INC -I$d"; done
+INC="$INC -I$H/os/add-ons/graphics"	# Screen.h includes Accelerant.h
 
 [ -n "${TYPECHECK_SRCS:-}" ] || { echo "haiku-typecheck: TYPECHECK_SRCS is empty" >&2; exit 1; }
 # from the app's root, so a glob ("src/ui/*.cpp") expands to every file:
@@ -63,7 +64,10 @@ for f in $LISTED; do
 	out=$(g++ -std=c++17 -Wall -Wno-cpp -Wno-multichar -fsyntax-only $INC \
 		${TYPECHECK_CXXFLAGS:-} \
 		-include "$CACHE/shim.h" "$ROOT/$f" 2>&1 \
-		| grep -E "^[^ ].*: (fatal error|error|warning): " | grep -v "^$H/" | grep -v "redefined" || true)
+		| grep -E "^[^ ].*: (fatal error|error|warning): " \
+		| grep -Ev "^$H/.*: (error|warning): " | grep -v "redefined" || true)
+	# a fatal error anywhere, a Haiku header's included, stops the compiler before
+	# the file's own code: never filtered, or the file passes unchecked
 	if [ -n "$out" ]; then echo "$out"; status=1; else echo "ok  $f"; fi
 done
 echo "typecheck: $n files, $( [ $status = 0 ] && echo PASS || echo FAIL )"

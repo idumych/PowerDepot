@@ -1724,7 +1724,7 @@ MainWindow::AskRestart()
 	alert->SetDefaultButton(alert->ButtonAt(0));
 	if (alert->Go() == 1) {
 		// asks the running apps to quit first, as the Deskbar's Restart does
-		std::thread([] { std::string output; Run({ "shutdown", "-r" }, output); }).detach();
+		std::thread([] { std::string output; ::Run({ "shutdown", "-r" }, output); }).detach();
 	}
 }
 
