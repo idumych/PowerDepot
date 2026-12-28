@@ -1,10 +1,13 @@
-powerdepot (0.5.0-1) unstable; urgency=medium
+powerdepot (1.0.0-1) unstable; urgency=medium
 
   * Haiku and Renku: Update all also updates the system (pkgman update), as
     SoftwareUpdater does, after showing every change; when the haiku package
     was updated, Power Depot offers to restart. Nothing changes on V\OS.
+  * A forge release's package must have the app's name, and one that
+    replaces an installed package always asks first; limits on everything
+    downloaded; versions with Debian epochs compare right; many fixes.
 
- -- idumych <19998719+idumych@users.noreply.github.com>  Sun, 27 Dec 2026 12:00:00 +0000
+ -- idumych <19998719+idumych@users.noreply.github.com>  Mon, 28 Dec 2026 12:00:00 +0000
 
 powerdepot (0.4.1-1) unstable; urgency=medium
 

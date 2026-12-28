@@ -4,13 +4,13 @@ resource app_signature "application/x-vnd.idumych-PowerDepot";
 resource app_flags B_EXCLUSIVE_LAUNCH;
 
 resource app_version {
-	major  = 0,
-	middle = 5,
+	major  = 1,
+	middle = 0,
 	minor  = 0,
 	variety = B_APPV_FINAL,
 	internal = 0,
 	short_info = "Power Depot",
-	long_info = "Power Depot 0.5.0: finds, installs and updates apps from repositories and forge releases"
+	long_info = "Power Depot 1.0.0: finds, installs and updates apps from repositories and forge releases"
 };
 
 // Source: tools/make-icon.py (python3 tools/make-icon.py res/icon.rdef res/icon-preview.svg)
